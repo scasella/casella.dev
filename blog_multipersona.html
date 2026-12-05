@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Training a base model to debate as a panel of experts with RL | Stephen Casella</title>
+  <meta name="description" content="Training a rank-32 LoRA on Qwen3-30B-A3B-Base with 256 RL-only steps produces compact multi-persona math debates—6 to 7x shorter than Qwen's thinking model on jointly solved problems—while trailing its full post-training on accuracy." />
+  <meta name="author" content="Stephen Casella" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#17160c" />
+  <link rel="canonical" href="https://casella.dev/blog_multipersona.html" />
+  <meta property="og:site_name" content="Stephen Casella" />
+  <meta property="og:title" content="Training a base model to debate as a panel of experts with RL" />
+  <meta property="og:description" content="With 256 RL-only steps on GSM8K and MATH, a LoRA on Qwen3-30B-A3B-Base learns compact panel-of-experts reasoning: 6.91x and 5.89x shorter than Qwen's thinking model on jointly solved problems, with a clear accuracy gap vs. full post-training." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://casella.dev/blog_multipersona.html" />
+  <meta property="og:image" content="https://casella.dev/assets/og/blog_multipersona.png" />
+  <meta property="og:image:secure_url" content="https://casella.dev/assets/og/blog_multipersona.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Share card for the write-up: Training a base model to debate as a panel of experts with RL." />
+  <meta property="article:author" content="Stephen Casella" />
+  <meta property="article:published_time" content="2026-04-24" />
+  <meta property="article:modified_time" content="2026-10-24" />
+  <meta property="article:tag" content="multi-persona reasoning" />
+  <meta property="article:tag" content="RLVR" />
+  <meta property="article:tag" content="Qwen3" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Training a base model to debate as a panel of experts with RL" />
+  <meta name="twitter:description" content="With 256 RL-only steps on GSM8K and MATH, a LoRA on Qwen3-30B-A3B-Base learns compact panel-of-experts reasoning: 6.91x and 5.89x shorter than Qwen's thinking model on jointly solved problems, with a clear accuracy gap vs. full post-training." />
+  <meta name="twitter:image" content="https://casella.dev/assets/og/blog_multipersona.png" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-2RSWDWW67D"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-2RSWDWW67D');
+  </script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "Article",
+      "headline": "Training a base model to debate as a panel of experts with RL",
+      "description": "Training a rank-32 LoRA on Qwen3-30B-A3B-Base with 256 RL-only steps on GSM8K and MATH produces compact multi-persona math debates—6.91x and 5.89x shorter than Qwen's production thinking model on jointly solved MATH500 level-5 and AIME problems—while trailing by 31.5 and 50.6 points on matched accuracy.",
+      "url": "https://casella.dev/blog_multipersona.html",
+      "mainEntityOfPage": "https://casella.dev/blog_multipersona.html",
+      "image": "https://casella.dev/assets/og/blog_multipersona.png",
+      "datePublished": "2026-04-24",
+      "dateModified": "2026-10-24",
+      "author": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/",
+        "sameAs": [
+          "https://github.com/scasella",
+          "https://www.linkedin.com/in/stevecasella/"
+        ]
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "keywords": [
+        "multi-persona reasoning",
+        "panel of experts",
+        "RLVR",
+        "Qwen3-30B-A3B",
+        "MATH500",
+        "AIME",
+        "completion length"
+      ],
+      "codeRepository": "https://github.com/scasella/multi-model"
+    }
+  </script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:           #fafaf8;
+      --paper:        #ffffff;
+      --fg:           #222;
+      --fg-mute:      #555;
+      --fg-faint:     #8a8a85;
+      --rule:         #e2e2dd;
+      --hi:           #f3f2ec;
+      --link:         #1a5fb4;
+      --link-visited: #5a3aa3;
+      --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 16.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(0,0,0,0.08); color: inherit; }
+
+    .site-header {
+      max-width: 720px; margin: 0 auto; padding: 28px 24px 0;
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 13px; color: var(--fg-mute);
+    }
+    .site-header a {
+      color: var(--fg-mute); text-decoration: none;
+      border-bottom: 1px dotted var(--fg-faint); padding-bottom: 1px;
+    }
+    .site-header a:hover { color: var(--fg); border-bottom-color: var(--fg); }
+
+    article {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 24px 64px;
+    }
+    .meta, .date {
+      color: var(--fg-faint); font-size: 13px;
+      margin-bottom: 8px; text-transform: none; letter-spacing: 0;
+    }
+
+    h1 {
+      font-size: 32px; line-height: 1.22; font-weight: 600;
+      margin: 0 0 10px; letter-spacing: -0.01em; color: #111;
+    }
+    .subtitle {
+      color: var(--fg-mute); font-size: 17px; font-weight: 400;
+      line-height: 1.5; margin: 0 0 24px;
+    }
+    h2 {
+      font-size: 22px; font-weight: 600; line-height: 1.3;
+      margin: 1.9em 0 0.5em; letter-spacing: -0.005em; color: #111;
+    }
+    h3 { font-size: 17px; font-weight: 600; margin: 1.5em 0 0.35em; }
+
+    p { margin: 0 0 0.9em; }
+    ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+    li { margin-bottom: 0.35em; }
+    li::marker { color: var(--fg-faint); }
+
+    a { color: var(--link); text-decoration: underline; text-decoration-color: rgba(26,95,180,0.4); }
+    a:visited { color: var(--link-visited); }
+    a:hover { text-decoration-color: var(--link); }
+
+    code {
+      font-family: var(--font-mono); font-size: 0.85em;
+      background: var(--hi); padding: 1px 5px; border-radius: 3px;
+    }
+    pre {
+      background: var(--hi); padding: 14px 18px; border-radius: 8px;
+      overflow-x: auto; margin: 1em 0; font-size: 13px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+    strong { font-weight: 600; color: var(--fg); }
+    em { font-style: italic; }
+
+    blockquote {
+      margin: 1em 0; padding: 6px 0 6px 18px;
+      border-left: 3px solid var(--rule); color: var(--fg-mute);
+    }
+    blockquote p { font-size: 15.5px; margin: 0; }
+
+    /* Paper links / pill button */
+    .paper-links {
+      display: flex; align-items: center; gap: 0.75rem;
+      margin: 18px 0 8px; flex-wrap: wrap;
+    }
+    .paper-links .btn-pill {
+      font-size: 13px; line-height: 1; color: var(--fg);
+      text-decoration: none; background: var(--paper);
+      border: 1px solid var(--rule); border-radius: 999px;
+      padding: 0.55rem 0.95rem 0.65rem;
+      transition: background 200ms ease;
+    }
+    .paper-links .btn-pill:hover { background: var(--hi); }
+
+    /* TL;DR */
+    .tldr {
+      margin: 1.2em 0 1.6em;
+      padding: 14px 18px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      font-size: 15.5px;
+    }
+    .tldr-label, .tldr .label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .tldr p { font-size: 15.5px; line-height: 1.6; color: var(--fg); margin: 0; }
+    .tldr p + p { margin-top: 0.6em; }
+
+    /* Callout */
+    .callout {
+      margin: 1.5em 0; padding: 14px 18px;
+      background: var(--hi); border-radius: 6px;
+    }
+    .callout-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-mute); margin-bottom: 8px;
+    }
+    .callout p { font-size: 15px; line-height: 1.55; color: var(--fg); margin: 0; }
+
+    /* Stat row */
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0;
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+    @media (min-width: 600px) {
+      .stat-row { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stat {
+      padding: 16px 18px;
+      border-right: 1px solid var(--rule);
+    }
+    .stat:first-child { padding-left: 0; }
+    .stat:last-child { border-right: 0; }
+    @media (max-width: 599px) {
+      .stat:nth-child(2n) { border-right: 0; }
+      .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+    }
+    .stat .k {
+      display: block;
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .stat .v {
+      font-size: 22px; font-weight: 600; color: var(--fg);
+      line-height: 1.1; letter-spacing: -0.01em;
+    }
+    .stat .s {
+      font-size: 12px; color: var(--fg-faint);
+      margin-top: 6px; line-height: 1.4;
+    }
+
+    /* Mode grid */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin: 1.5em 0;
+    }
+    @media (min-width: 600px) { .mode-grid { grid-template-columns: repeat(2, 1fr); } }
+    .mode-card {
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 16px 18px;
+      border: 1px solid var(--rule);
+    }
+    .mode-card .tag {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .mode-card .t {
+      display: block;
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      margin-bottom: 6px; letter-spacing: -0.005em;
+    }
+    .mode-card .desc {
+      font-size: 14px; line-height: 1.5; color: var(--fg-mute);
+    }
+
+    /* Table */
+    .table-wrap { margin: 1.5em 0; }
+    .table-label {
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 10px;
+    }
+    .table-label .id { color: var(--fg); margin-right: 12px; }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 12px 8px 0; text-align: left;
+      border-bottom: 1px solid var(--rule); color: var(--fg);
+    }
+    th {
+      font-weight: 600; color: var(--fg-mute);
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--fg-mute);
+    }
+    td.num { text-align: right; white-space: nowrap; }
+    td.pos { color: var(--fg); }
+    td.neg { color: var(--fg-faint); }
+    tr:last-child td { border-bottom: none; }
+    tr.highlight td { background: var(--hi); }
+    tr.totals td { border-top: 1px solid var(--fg-mute); }
+
+    /* Figure / chart */
+    figure.chart, figure { margin: 1.6em 0; }
+    figure svg, figure.chart svg {
+      display: block; width: 100%; height: auto;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+    }
+    figcaption {
+      font-size: 13px; color: var(--fg-mute);
+      line-height: 1.5; margin-top: 10px;
+    }
+    figcaption strong { color: var(--fg); font-weight: 500; }
+    @media (min-width: 960px) {
+      article > figure.chart, .body-main > figure.chart {
+        width: min(1100px, calc(100vw - 3rem));
+        max-width: none;
+        margin-left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+
+    /* Neg list */
+    .neg-list {
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+    }
+    .neg-list-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin: 14px 0 6px;
+    }
+    .neg-list ul { list-style: none; padding: 0; margin: 0; }
+    .neg-list li {
+      padding: 14px 0; border-bottom: 1px solid var(--rule);
+      font-size: 15px; line-height: 1.6; color: var(--fg-mute);
+      margin-bottom: 0;
+    }
+    .neg-list li:last-child { border-bottom: 0; }
+    .neg-list li strong { color: var(--fg); font-weight: 600; }
+
+    /* Break */
+    .break {
+      display: flex; align-items: center; justify-content: center;
+      margin: 3rem 0 2.5rem;
+      color: var(--fg-faint);
+      font-size: 11px; letter-spacing: 0.6em;
+    }
+
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.8em 0; }
+    .footer { font-size: 12.5px; color: var(--fg-faint); }
+
+    /* Reproducibility panel */
+    table.repro { margin: 1em 0 1.5em; }
+    table.repro th {
+      width: 7.5em; vertical-align: top; text-transform: none; letter-spacing: 0;
+      font-size: 13px; border-bottom: 1px solid var(--rule);
+    }
+    table.repro td { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    table.repro tr:last-child th { border-bottom: none; }
+
+    @media (max-width: 480px) {
+      .site-header { padding: 22px 20px 0; }
+      article { padding: 16px 20px 56px; }
+      h1 { font-size: 28px; }
+      .subtitle { font-size: 16px; }
+      .stat-row { grid-template-columns: 1fr; }
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+  <!-- PANES:HEAD:START -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" />
+  <link rel="preload" href="assets/fonts/readout.woff" as="font" type="font/woff" crossorigin />
+  <link rel="stylesheet" href="panes.css?v=19bf0b83" />
+  <script src="ascii.js?v=6f1f421a" defer></script>
+  <!-- PANES:HEAD:END -->
+</head>
+<body class="pn-body panes-post">
+  <!-- PANES:BAR:START -->
+  <div class="split split--inner">
+    <aside class="side">
+      <div class="side__pin">
+        <figure class="side__art">
+          <pre data-landscape data-rows="22" aria-hidden="true">                                             
+                                             
+                                             
+                                             
+                       ==                    
+                    -======                  
+                 :----=======                
+          ::::::::::----=======              
+   :::::----:::::,,,:::--=================   
+    :::-----:::::,..,,:--==================  
+     :::::::::::::,...,:-===-============    
+       ::::::::::::::,,<b>@</b><b>@</b>------========      
+         ,,,,,,,:::--======----------        
+           ,,,..,,::-======-------           
+             ,,...,:-====------              
+              :::,,,::::---                  
+                 ::::::                      
+                                             
+                                             
+                                             
+                                             
+                                             </pre>
+        </figure>
+        <p class="side__name"><a href="/">Stephen<br> Casella<span class="accent">_</span></a></p>
+        <p class="side__bio">I study frozen language models: reading rules and cross-model structures out of their geometry, and adding fixed-size working memory without changing base weights.</p>
+        <nav class="side__nav" aria-label="Site">
+          <a href="research.html" aria-current="true">research</a>
+          <a href="projects.html">software</a>
+          <a href="/#contact">contact</a>
+        </nav>
+      </div>
+      <div class="side__links">
+        <a class="side__grid" href="blog_diversity.html" title="Pick a random integer between 1 and 100 — Qwen3-30B-A3B-Instruct put &gt;95% of its probability among the 100 candidate integers on 4, 42, and 47." aria-label="Pick a random integer between 1 and 100. Qwen3-30B-A3B-Instruct put more than 95% of its probability among the 100 candidate integers on three numbers: 4, 42, and 47. Read the write-up."><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></a>
+        <a href="https://github.com/scasella" rel="me">github.com/scasella</a>
+        <a href="https://huggingface.co/scasella91" rel="me">huggingface.co/scasella91</a>
+        <a href="https://www.linkedin.com/in/stevecasella/" rel="me">linkedin</a>
+      </div>
+    </aside>
+    <div class="split__main">
+      <p class="pn-status">
+        <a href="/">casella.dev</a>
+        <a href="/#flagships">flagships</a>
+        <a href="research.html">write-ups</a>
+        <a href="/#models">adapters</a>
+        <a href="projects.html">repos</a>
+        <a href="/#flagships">latest 2026-12-04</a>
+      </p>
+  <!-- PANES:BAR:END -->
+  <main class="post-main">
+  <article class="post">
+
+        <h1>Training a base model to debate as a panel of experts with RL</h1>
+<!-- PANES:META:START -->
+    <p class="post-byline">[ <time datetime="2026-04-24">2026-04-24</time> · updated <time datetime="2026-10-24">2026-10-24</time> ] // Qwen3-30B-A3B // 6 MIN READ</p>
+  <!-- PANES:META:END -->
+        <p class="subtitle">With 256 steps of pure RL on GSM8K and MATH—and zero supervised demonstrations—a LoRA adapter on Qwen3-30B-A3B-Base learns remarkably compact multi-persona math debates: ~6–7&times; shorter than Qwen's production thinking model on jointly solved problems, while trailing its full post-training on accuracy.</p>
+
+        <div class="paper-links">
+          <a href="https://github.com/scasella/multi-model" class="btn-pill">GitHub repo</a>
+          <a href="https://huggingface.co/scasella91/qwen3-30b-a3b-multipersona-debate-lora" class="btn-pill">LoRA adapter</a>
+          <a href="blog_multipersona_rl.html" class="btn-pill">RL follow-up</a>
+        </div>
+
+        <div class="tldr">
+          <span class="tldr-label">In short</span>
+          <p><strong>What emerged.</strong> Starting from <code>Qwen3-30B-A3B-Base</code> with pure RL on GSM8K and MATH, a rank-32 LoRA learned to reason as a debating panel in dramatically fewer tokens. On jointly solved problems, its traces were a median <strong>6.91&times; shorter</strong> than Qwen's production thinking model on MATH500 level 5 (shorter in 306 of 306 pairs) and <strong>5.89&times; shorter</strong> on a 20-problem AIME subset (67 of 68 pairs).</p>
+          <p><strong>The accuracy trade-off.</strong> Compared to Qwen's fully post-trained thinking model, the 256-step base LoRA trailed by <strong>31.5 points</strong> on matched MATH500 level-5 samples (59.3% vs. 90.9%) and <strong>50.6 points</strong> on the AIME subset (22.5% vs. 73.1%). Because the two models differ in training history as well as format, this benchmarks the adapter as built—and sets up the <a href="blog_multipersona_rl.html">RL follow-up</a>, where those compact rollouts let me more than double competition-math accuracy in a single run.</p>
+        </div>
+
+        <h2 id="idea">R1-Zero, framed as a panel debate</h2>
+
+        <p>
+          DeepSeek-R1-Zero (<a href="https://arxiv.org/abs/2501.12948">DeepSeek-AI, 2025</a>) showed that you can drop reinforcement learning straight onto a base model—rewarding only a correct final answer in the right tags—and watch long step-by-step reasoning emerge out of nowhere. The only guidance the model gets on <em>how</em> to think is a short system prompt casting it as a lone assistant. I wanted to see what happens when you swap that single-voice prompt for a panel of debating experts.
+        </p>
+
+        <p>
+          I attached a rank-32 LoRA adapter to <code>Qwen3-30B-A3B-Base</code> (30B parameters, ~3B active per token) and ran pure RL on Tinker with no supervised demonstrations or distillation: 128 steps on <a href="https://arxiv.org/abs/2110.14168">GSM8K</a> followed by 128 steps on the <a href="https://arxiv.org/abs/2103.03874">MATH</a> training split (16 problems &times; 8 samples per step, learning rate 5&times;10<sup>&minus;6</sup>). The reward was simply 1 for a correct answer, minus 0.2 for missing or malformed tags. The post-MATH adapter is <a href="https://huggingface.co/scasella91/qwen3-30b-a3b-multipersona-debate-lora">published on Hugging Face</a>.
+        </p>
+
+<pre><code><span class="c"># Panel prompt template, abridged (verbatim tag spelling used in training and eval)</span>
+<span class="k">A conversation between User and Multi-Persona Panel of Experts.</span>
+<span class="k">The user asks a question, and the Panel solves it. The Panel first</span>
+<span class="k">deliberates and debates the reasoning process with each other and</span>
+<span class="k">then provides the user with the answer.</span>
+
+<span class="k">User:</span> <span class="s">{problem}</span>
+<span class="k">Assistant:</span> <span class="s">&lt;mutipersonaDebate&gt; … &lt;/mutipersonaDebate&gt; &lt;answer&gt; … &lt;/answer&gt;</span></code></pre>
+
+        <p>
+          To anchor how well this tiny 256-step RL adapter performs, I evaluated it alongside Qwen's production thinking model—<code>Qwen/Qwen3-30B-A3B</code> with <code>apply_chat_template(enable_thinking=True)</code>—across <a href="https://arxiv.org/abs/2305.20050">MATH500</a> and a 20-problem AIME 2024–2025 subset (the first 10 problems from each year), sampling both at temperature 1.0 with the same grader:
+        </p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 01</span>Evaluation settings</div>
+          <table>
+            <thead>
+              <tr>
+                <th>Problem set</th>
+                <th>Problems</th>
+                <th>Samples per problem (panel / thinking)</th>
+                <th>Token limit (panel / thinking)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>MATH500, 10 per level, L1 to L5</td>
+                <td class="num">50</td>
+                <td class="num">4 / 4</td>
+                <td class="num">4,096 / 16,384</td>
+              </tr>
+              <tr>
+                <td>MATH500 level 5, all</td>
+                <td class="num">134</td>
+                <td class="num">8 / 4</td>
+                <td class="num">4,096 / 16,384</td>
+              </tr>
+              <tr>
+                <td>AIME 2024 + 2025, 20-problem subset</td>
+                <td class="num">20</td>
+                <td class="num">16 / 16</td>
+                <td class="num">8,192 / 16,384</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="compactness">Compact reasoning: 6–7&times; fewer tokens on solved problems</h2>
+
+        <p>
+          The most striking behavior to emerge from the panel adapter was how tight its reasoning traces are. Matching each problem and sample index pair-by-pair (536 pairs on MATH500 level 5 using the panel's first 4 samples, and 320 pairs on AIME), the panel solved problems in a fraction of the tokens Qwen's thinking model spent:
+        </p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 02</span>Completion tokens, matched by problem and sample index</div>
+          <table>
+            <thead>
+              <tr>
+                <th>Group</th>
+                <th>Pairs</th>
+                <th>Panel tokens (median)</th>
+                <th>Thinking tokens (median)</th>
+                <th>Median per-pair ratio</th>
+                <th>Thinking longer in</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="highlight">
+                <td>MATH500 L5, both correct</td>
+                <td class="num">306</td>
+                <td class="num">652</td>
+                <td class="num">4,958</td>
+                <td class="num">6.91&times;</td>
+                <td class="num">306 / 306</td>
+              </tr>
+              <tr>
+                <td>MATH500 L5, panel-only correct</td>
+                <td class="num">12</td>
+                <td class="num">825</td>
+                <td class="num">10,013</td>
+                <td class="num">14.17&times;</td>
+                <td class="num">12 / 12</td>
+              </tr>
+              <tr>
+                <td>MATH500 L5, all pairs</td>
+                <td class="num">536</td>
+                <td class="num">786</td>
+                <td class="num">6,634</td>
+                <td class="num">7.65&times;</td>
+                <td class="num">534 / 536</td>
+              </tr>
+              <tr class="highlight">
+                <td>AIME subset, both correct</td>
+                <td class="num">68</td>
+                <td class="num">1,034</td>
+                <td class="num">5,510</td>
+                <td class="num">5.89&times;</td>
+                <td class="num">67 / 68</td>
+              </tr>
+              <tr>
+                <td>AIME subset, panel-only correct</td>
+                <td class="num">4</td>
+                <td class="num">1,116</td>
+                <td class="num">16,384</td>
+                <td class="num">14.95&times;</td>
+                <td class="num">4 / 4</td>
+              </tr>
+              <tr>
+                <td>AIME subset, all pairs</td>
+                <td class="num">320</td>
+                <td class="num">1,069</td>
+                <td class="num">11,977</td>
+                <td class="num">9.85&times;</td>
+                <td class="num">319 / 320</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          That <strong>6.91&times;</strong> ratio on MATH500 level 5 (652 vs. 4,958 median tokens) and <strong>5.89&times;</strong> ratio on AIME (1,034 vs. 5,510) isn't an artifact of the thinking model hitting its 16,384-token ceiling—both-correct medians sit comfortably below the limit, so those are clean, finished solutions. Across all AIME samples, the panel averaged 1,408 tokens against the thinking model's 11,328.
+        </p>
+
+        <h2 id="accuracy">The accuracy trade-off and pass@k</h2>
+
+        <p>
+          Conciseness came with a real accuracy gap against Qwen's production model. On matched samples, the 256-step panel adapter hit <strong>59.3%</strong> on MATH500 level 5 (318/536; 58.4% across all 1,072 panel samples) versus <strong>90.9%</strong> (487/536) for Qwen3 thinking—a <strong>31.5-point gap</strong>—and <strong>22.5%</strong> (72/320) versus <strong>73.1%</strong> (234/320) on the 20-problem AIME subset, a <strong>50.6-point gap</strong>. Even accounting for its lower hit rate, the panel spent 5.07&times; fewer total tokens per correct MATH500 L5 sample and 2.48&times; fewer on AIME (though failed thinking runs hitting 16,384 tokens inflate its denominator, and a true deployment cost comparison would need a fixed answer-selection rule like majority vote):
+        </p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 03</span>Matched accuracy and completion tokens per correct sampled answer</div>
+          <table>
+            <thead>
+              <tr>
+                <th>Problem set (pairs)</th>
+                <th>Panel accuracy</th>
+                <th>Thinking accuracy</th>
+                <th>Panel tokens / correct</th>
+                <th>Thinking tokens / correct</th>
+                <th>Thinking &divide; panel</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>MATH500 level 5 (536)</td>
+                <td class="num">59.3%</td>
+                <td class="num">90.9%</td>
+                <td class="num">1,652</td>
+                <td class="num">8,376</td>
+                <td class="num">5.07&times;</td>
+              </tr>
+              <tr>
+                <td>AIME 2024 + 2025 subset (320)</td>
+                <td class="num">22.5%</td>
+                <td class="num">73.1%</td>
+                <td class="num">6,257</td>
+                <td class="num">15,491</td>
+                <td class="num">2.48&times;</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          Scaling up the number of attempts improves the panel steadily—on the 20-problem AIME subset, pass@k climbs from <strong>22.5% at k=1 to 55.0% at k=16</strong> (solving 11 of 20 problems at least once, compared to 18 of 20 for Qwen3 thinking)—narrowing the gap at larger k across all three slices:
+        </p>
+
+            <figure class="chart">
+              <svg viewBox="0 0 960 460" role="img" aria-label="Pass@k, panel vs thinking on the 20-problem AIME 2024+2025 subset, 16 samples each">
+                <rect x="0" y="0" width="960" height="460" fill="#ffffff" />
+
+                <text x="480" y="30" text-anchor="middle" fill="#3B3B39"
+                      font-family="Inter, sans-serif" font-size="18" font-weight="400">
+                  Pass@k on a 20-problem AIME 2024–2025 subset (16 attempts on each)
+                </text>
+                <text x="480" y="54" text-anchor="middle" fill="#969592"
+                      font-family="Inter, Helvetica Neue, sans-serif" font-size="12" font-weight="400">
+                  The panel is behind at every k. The gap narrows from 50.6 to 35.0 points between k=1 and k=16.
+                </text>
+
+                <line x1="370" y1="78" x2="402" y2="78" stroke="#3B3B39" stroke-width="2" />
+                <text x="408" y="82" fill="#3B3B39"
+                      font-family="Inter, Helvetica Neue, sans-serif" font-size="12">panel</text>
+                <line x1="498" y1="78" x2="530" y2="78" stroke="#969592" stroke-width="2" stroke-dasharray="4 3" />
+                <text x="536" y="82" fill="#3B3B39"
+                      font-family="Inter, Helvetica Neue, sans-serif" font-size="12">Qwen3 thinking</text>
+
+                <line x1="80" y1="380"   x2="880" y2="380"   stroke="#C8C7C2" stroke-width="1" />
+                <line x1="80" y1="312.5" x2="880" y2="312.5" stroke="#E4E3DE" stroke-width="1" />
+                <line x1="80" y1="245"   x2="880" y2="245"   stroke="#E4E3DE" stroke-width="1" />
+                <line x1="80" y1="177.5" x2="880" y2="177.5" stroke="#E4E3DE" stroke-width="1" />
+                <line x1="80" y1="110"   x2="880" y2="110"   stroke="#E4E3DE" stroke-width="1" />
+
+                <text x="72" y="384" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0%</text>
+                <text x="72" y="316" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">25%</text>
+                <text x="72" y="249" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">50%</text>
+                <text x="72" y="181" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">75%</text>
+                <text x="72" y="114" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">100%</text>
+
+                <polyline points="180,319.25 380,271.46 580,249.59 780,231.5"
+                          fill="none" stroke="#3B3B39" stroke-width="2.5"
+                          stroke-linecap="round" stroke-linejoin="round" />
+                <circle cx="180" cy="319.25" r="4" fill="#3B3B39" />
+                <circle cx="380" cy="271.46" r="4" fill="#3B3B39" />
+                <circle cx="580" cy="249.59" r="4" fill="#3B3B39" />
+                <circle cx="780" cy="231.5"  r="4" fill="#3B3B39" />
+
+                <polyline points="180,182.63 380,151.04 580,144.29 780,137.0"
+                          fill="none" stroke="#969592" stroke-width="2"
+                          stroke-dasharray="5 4" stroke-linecap="round" stroke-linejoin="round" />
+                <circle cx="180" cy="182.63" r="3.5" fill="#fff" stroke="#969592" stroke-width="1.5" />
+                <circle cx="380" cy="151.04" r="3.5" fill="#fff" stroke="#969592" stroke-width="1.5" />
+                <circle cx="580" cy="144.29" r="3.5" fill="#fff" stroke="#969592" stroke-width="1.5" />
+                <circle cx="780" cy="137.0"  r="3.5" fill="#fff" stroke="#969592" stroke-width="1.5" />
+
+                <text x="180" y="338" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.225</text>
+                <text x="380" y="290" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.402</text>
+                <text x="580" y="269" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.483</text>
+                <text x="780" y="251" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.550</text>
+
+                <text x="180" y="404" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="12">k = 1</text>
+                <text x="380" y="404" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="12">k = 4</text>
+                <text x="580" y="404" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="12">k = 8</text>
+                <text x="780" y="404" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="12">k = 16</text>
+
+                <text x="180" y="424" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">gap −50.6 points</text>
+                <text x="380" y="424" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">gap −44.6 points</text>
+                <text x="580" y="424" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">gap −39.0 points</text>
+                <text x="780" y="424" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">gap −35.0 points</text>
+
+                <text x="80" y="448" fill="#969592" font-family="Inter, sans-serif" font-size="11">
+                  Thinking: .731 at k=1, .900 at k=16. Independent sampling alone can narrow the gap (see text).
+                </text>
+              </svg>
+              <figcaption>
+                <strong>Figure 1.</strong> Pass@k on the 20-problem AIME 2024–2025 subset (16 attempts per problem, unbiased estimator from <a href="https://arxiv.org/abs/2107.03374">Chen et al., 2021</a>).
+              </figcaption>
+            </figure>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 04</span>Pass@k gap (panel minus thinking), all samples</div>
+          <table>
+            <thead>
+              <tr>
+                <th>Problem set</th>
+                <th>Range of k</th>
+                <th>Gap at k=1</th>
+                <th>Gap at largest k</th>
+                <th>Change</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>MATH500 L1 to L5</td>
+                <td class="num">1 to 4</td>
+                <td class="num neg">&minus;16.5 points</td>
+                <td class="num neg">&minus;10.0 points</td>
+                <td class="num">+6.5 points</td>
+              </tr>
+              <tr>
+                <td>MATH500 level 5, all</td>
+                <td class="num">1 to 4</td>
+                <td class="num neg">&minus;32.5 points</td>
+                <td class="num neg">&minus;17.8 points</td>
+                <td class="num">+14.7 points</td>
+              </tr>
+              <tr class="highlight">
+                <td>AIME 2024+2025 subset</td>
+                <td class="num">1 to 16</td>
+                <td class="num neg">&minus;50.6 points</td>
+                <td class="num neg">&minus;35.0 points</td>
+                <td class="num">+15.6 points</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          One caveat worth keeping in mind: independent sampling narrows a gap automatically once the stronger model approaches 100% (on the 50-problem MATH500 slice, Qwen3 thinking already hits 1.0 by k=3), so pass@k tightening alone isn't proof of wider exploration.
+        </p>
+
+        <h2 id="lessons">What I learned running this</h2>
+
+        <p>
+          <strong>Format vs. training history.</strong> A 256-step LoRA trained from base on GSM8K and MATH is a very different creature from Qwen's full production post-training pipeline. That means these numbers capture what my adapter does as built, not a controlled A/B test of panel format versus monologue format. Isolating format alone requires a matched single-persona LoRA trained from the same base checkpoint with the same budget (the environments and launch scripts for that arm are already in the repo).
+        </p>
+
+        <p>
+          <strong>A measurement trap on trace diversity.</strong> I initially tried to quantify whether panel samples explored more varied ideas by computing pairwise cosine distances between <code>all-mpnet-base-v2</code> embeddings of the reasoning traces. The panel scored 76–78% higher (0.095 vs. 0.053 on MATH500; 0.119 vs. 0.068 on AIME)—which looked exciting until I realized the embedder truncates at ~384 word pieces and keys off variable speaker labels ("Expert 1", invented names). It was measuring opening style, not distinct mathematical strategies. Full numbers and illustrative transcripts are in the <a href="https://github.com/scasella/multi-model">GitHub repo</a>.
+        </p>
+
+        <h2 id="follow-up">Where this led next</h2>
+
+        <p>
+          Those ~6–7&times; shorter traces turned out to be a practical superpower for RL iteration: rolling out 16 samples per problem is dramatically cheaper when each completion is ~600–1,000 tokens instead of 10,000+. In the <a href="blog_multipersona_rl.html">RL follow-up</a>, I took the post-GSM8K panel adapter, screened 877 competition math problems to find the 354 it solved <em>some</em> of the time, and ran a single 100-step GRPO pass—more than doubling its held-out accuracy from <strong>14% to 29%</strong>.
+        </p>
+
+        <h2 id="reproducibility">Reproducibility</h2>
+        <table class="repro">
+          <tbody>
+            <tr><th scope="row">Models</th><td>Panel: <code>Qwen/Qwen3-30B-A3B-Base</code> + <a href="https://huggingface.co/scasella91/qwen3-30b-a3b-multipersona-debate-lora">post-MATH rank-32 LoRA</a> (loads with PEFT). Comparison: <code>Qwen/Qwen3-30B-A3B</code> with <code>enable_thinking=True</code>.</td></tr>
+            <tr><th scope="row">Training</th><td>128 RL steps on GSM8K + 128 on MATH via Tinker (16 problems &times; 8 samples/step, lr <code>5e-6</code>, seed 20260423; <code>scripts/rl_multipersona_gsm8k.py</code>, <code>scripts/rl_multipersona_math.py</code>).</td></tr>
+            <tr><th scope="row">Evaluation</th><td><code>HuggingFaceH4/MATH-500</code> and rows 0–9 of <code>aime_2024</code> / <code>aime_2025</code> at T=1.0; summary files in <a href="https://github.com/scasella/multi-model/blob/a1ebbfce8a24aa6c3d16be45e0e26c33e5038ea7/reports/token_efficiency/summary.json"><code>token_efficiency/summary.json</code></a> and <a href="https://github.com/scasella/multi-model/blob/a1ebbfce8a24aa6c3d16be45e0e26c33e5038ea7/reports/pass_at_k_aime/results.json"><code>pass_at_k_aime/results.json</code></a>.</td></tr>
+            <tr><th scope="row">Artifacts</th><td>Sample transcripts (<a href="https://github.com/scasella/multi-model/blob/a1ebbfce8a24aa6c3d16be45e0e26c33e5038ea7/reports/case_study/transcripts.json"><code>transcripts.json</code></a>), embedding analysis (<a href="https://github.com/scasella/multi-model/blob/a1ebbfce8a24aa6c3d16be45e0e26c33e5038ea7/reports/diversity_analysis/summary.json"><code>diversity_analysis/</code></a>), and full recipe in <a href="https://github.com/scasella/multi-model/blob/8232c336e29ac4aac4ce5652dffd45fa459966d0/RECIPE.md"><code>RECIPE.md</code></a>.</td></tr>
+            <tr><th scope="row">Code</th><td><a href="https://github.com/scasella/multi-model">scasella/multi-model</a> (pinned artifacts at <a href="https://github.com/scasella/multi-model/tree/a1ebbfce8a24aa6c3d16be45e0e26c33e5038ea7"><code>a1ebbfc</code></a>).</td></tr>
+          </tbody>
+        </table>
+
+
+
+            <!-- PANES:NEXT:START -->
+    <nav class="post-next" aria-label="More research">
+      <a href="blog_qwen_lookup.html"><span>next →</span><span>Tracing a 12-head lookup circuit across two sizes of Qwen3</span></a>
+      <a class="post-next__all" href="research.html">← all research</a>
+    </nav>
+  <!-- PANES:NEXT:END -->
+  </article>
+  </main>
+  <!-- PANES:FOOT:START -->
+    <footer class="pn-foot">
+      <p>Personal projects. Not affiliated with or endorsed by my employer. No employer data, infrastructure, or confidential information used.</p>
+    </footer>
+    </div>
+  </div>
+  <!-- PANES:FOOT:END -->
+</body>
+</html>

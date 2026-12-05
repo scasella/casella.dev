@@ -1,0 +1,951 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Llama’s hidden states know more about factual accuracy than its words admit | Stephen Casella</title>
+  <meta name="description" content="Initial study on Llama 3.1 8B: a simple linear probe on layer-19 hidden states ranks 742 held-out FActScore biography claims at 0.802 AUROC vs. 0.541 for stated confidence, with a similarly wide gap on legal QA (MAUD), packaged in ProbeMon." />
+  <meta name="author" content="Stephen Casella" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#17160c" />
+  <link rel="canonical" href="https://casella.dev/blog_interp.html" />
+  <meta property="og:site_name" content="Stephen Casella" />
+  <meta property="og:title" content="Llama’s hidden states know more about factual accuracy than its words admit" />
+  <meta property="og:description" content="A simple layer-19 linear probe on Llama 3.1 8B ranks 742 held-out FActScore biography claims at 0.802 AUROC vs. 0.541 for stated confidence, with a matching gap on legal QA (MAUD), plus ProbeMon for inspecting activations." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://casella.dev/blog_interp.html" />
+  <meta property="og:image" content="https://casella.dev/assets/og/blog_interp.png" />
+  <meta property="og:image:secure_url" content="https://casella.dev/assets/og/blog_interp.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Share card for the write-up: Testing internal signals for factual accuracy in legal answers and biographies." />
+  <meta property="article:author" content="Stephen Casella" />
+  <meta property="article:published_time" content="2026-04-25" />
+  <meta property="article:modified_time" content="2026-10-23" />
+  <meta property="article:tag" content="mechanistic interpretability" />
+  <meta property="article:tag" content="activation probes" />
+  <meta property="article:tag" content="claim-level correctness" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Llama’s hidden states know more about factual accuracy than its words admit" />
+  <meta name="twitter:description" content="A simple layer-19 linear probe on Llama 3.1 8B ranks 742 held-out FActScore biography claims at 0.802 AUROC vs. 0.541 for stated confidence, with a matching gap on legal QA (MAUD), plus ProbeMon for inspecting activations." />
+  <meta name="twitter:image" content="https://casella.dev/assets/og/blog_interp.png" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-2RSWDWW67D"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-2RSWDWW67D');
+  </script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "Article",
+      "headline": "Llama’s hidden states know more about factual accuracy than its words admit",
+      "description": "Initial study on Llama 3.1 8B: a simple linear probe on layer-19 hidden states ranks 742 held-out FActScore biography claims at 0.802 AUROC vs. 0.541 for stated confidence, with a similarly wide gap on legal QA (MAUD), packaged in ProbeMon.",
+      "url": "https://casella.dev/blog_interp.html",
+      "mainEntityOfPage": "https://casella.dev/blog_interp.html",
+      "image": "https://casella.dev/assets/og/blog_interp.png",
+      "datePublished": "2026-04-25",
+      "dateModified": "2026-10-23",
+      "author": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/",
+        "sameAs": [
+          "https://github.com/scasella",
+          "https://www.linkedin.com/in/stevecasella/"
+        ]
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "keywords": [
+        "activation probes",
+        "mechanistic interpretability",
+        "claim-level correctness",
+        "factuality probes",
+        "Llama 3.1",
+        "FActScore",
+        "MAUD"
+      ],
+      "codeRepository": "https://github.com/scasella/activation-probes-claim-correctness"
+    }
+  </script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:           #fafaf8;
+      --paper:        #ffffff;
+      --fg:           #222;
+      --fg-mute:      #555;
+      --fg-faint:     #8a8a85;
+      --rule:         #e2e2dd;
+      --hi:           #f3f2ec;
+      --link:         #1a5fb4;
+      --link-visited: #5a3aa3;
+      --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 16.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(0,0,0,0.08); color: inherit; }
+
+    .site-header {
+      max-width: 720px; margin: 0 auto; padding: 28px 24px 0;
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 13px; color: var(--fg-mute);
+    }
+    .site-header a {
+      color: var(--fg-mute); text-decoration: none;
+      border-bottom: 1px dotted var(--fg-faint); padding-bottom: 1px;
+    }
+    .site-header a:hover { color: var(--fg); border-bottom-color: var(--fg); }
+
+    article {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 24px 64px;
+    }
+    .meta, .date {
+      color: var(--fg-faint); font-size: 13px;
+      margin-bottom: 8px; text-transform: none; letter-spacing: 0;
+    }
+
+    h1 {
+      font-size: 32px; line-height: 1.22; font-weight: 600;
+      margin: 0 0 10px; letter-spacing: -0.01em; color: #111;
+    }
+    .subtitle {
+      color: var(--fg-mute); font-size: 17px; font-weight: 400;
+      line-height: 1.5; margin: 0 0 24px;
+    }
+    h2 {
+      font-size: 22px; font-weight: 600; line-height: 1.3;
+      margin: 1.9em 0 0.5em; letter-spacing: -0.005em; color: #111;
+    }
+    h3 { font-size: 17px; font-weight: 600; margin: 1.5em 0 0.35em; }
+
+    p { margin: 0 0 0.9em; }
+    ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+    li { margin-bottom: 0.35em; }
+    li::marker { color: var(--fg-faint); }
+
+    a { color: var(--link); text-decoration: underline; text-decoration-color: rgba(26,95,180,0.4); }
+    a:visited { color: var(--link-visited); }
+    a:hover { text-decoration-color: var(--link); }
+
+    code {
+      font-family: var(--font-mono); font-size: 0.85em;
+      background: var(--hi); padding: 1px 5px; border-radius: 3px;
+    }
+    pre {
+      background: var(--hi); padding: 14px 18px; border-radius: 8px;
+      overflow-x: auto; margin: 1em 0; font-size: 13px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+    strong { font-weight: 600; color: var(--fg); }
+    em { font-style: italic; }
+
+    blockquote {
+      margin: 1em 0; padding: 6px 0 6px 18px;
+      border-left: 3px solid var(--rule); color: var(--fg-mute);
+    }
+    blockquote p { font-size: 15.5px; margin: 0; }
+
+    /* Paper links / pill button */
+    .paper-links {
+      display: flex; align-items: center; gap: 0.75rem;
+      margin: 18px 0 8px; flex-wrap: wrap;
+    }
+    .paper-links .btn-pill {
+      font-size: 13px; line-height: 1; color: var(--fg);
+      text-decoration: none; background: var(--paper);
+      border: 1px solid var(--rule); border-radius: 999px;
+      padding: 0.55rem 0.95rem 0.65rem;
+      transition: background 200ms ease;
+    }
+    .paper-links .btn-pill:hover { background: var(--hi); }
+
+    /* TL;DR */
+    .tldr {
+      margin: 1.2em 0 1.6em;
+      padding: 14px 18px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      font-size: 15.5px;
+    }
+    .tldr-label, .tldr .label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .tldr p { font-size: 15.5px; line-height: 1.6; color: var(--fg); margin: 0; }
+    .tldr p + p { margin-top: 0.6em; }
+
+    /* Callout */
+    .callout {
+      margin: 1.5em 0; padding: 14px 18px;
+      background: var(--hi); border-radius: 6px;
+    }
+    .callout-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-mute); margin-bottom: 8px;
+    }
+    .callout p { font-size: 15px; line-height: 1.55; color: var(--fg); margin: 0; }
+
+    /* Stat row */
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0;
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+    @media (min-width: 600px) {
+      .stat-row { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stat {
+      padding: 16px 18px;
+      border-right: 1px solid var(--rule);
+    }
+    .stat:first-child { padding-left: 0; }
+    .stat:last-child { border-right: 0; }
+    @media (max-width: 599px) {
+      .stat:nth-child(2n) { border-right: 0; }
+      .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+    }
+    .stat .k {
+      display: block;
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .stat .v {
+      font-size: 22px; font-weight: 600; color: var(--fg);
+      line-height: 1.1; letter-spacing: -0.01em;
+    }
+    .stat .s {
+      font-size: 12px; color: var(--fg-faint);
+      margin-top: 6px; line-height: 1.4;
+    }
+
+    /* Mode grid */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin: 1.5em 0;
+    }
+    @media (min-width: 600px) { .mode-grid { grid-template-columns: repeat(2, 1fr); } }
+    .mode-card {
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 16px 18px;
+      border: 1px solid var(--rule);
+    }
+    .mode-card .tag {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .mode-card .t {
+      display: block;
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      margin-bottom: 6px; letter-spacing: -0.005em;
+    }
+    .mode-card .desc {
+      font-size: 14px; line-height: 1.5; color: var(--fg-mute);
+    }
+
+    /* Table */
+    .table-wrap { margin: 1.5em 0; }
+    .table-label {
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 10px;
+    }
+    .table-label .id { color: var(--fg); margin-right: 12px; }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 12px 8px 0; text-align: left;
+      border-bottom: 1px solid var(--rule); color: var(--fg);
+    }
+    th {
+      font-weight: 600; color: var(--fg-mute);
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--fg-mute);
+    }
+    td.num { text-align: right; white-space: nowrap; }
+    td.pos { color: var(--fg); }
+    td.neg { color: var(--fg-faint); }
+    tr:last-child td { border-bottom: none; }
+    tr.highlight td { background: var(--hi); }
+    tr.totals td { border-top: 1px solid var(--fg-mute); }
+
+    /* Figure / chart */
+    figure.chart, figure { margin: 1.6em 0; }
+    figure svg, figure.chart svg {
+      display: block; width: 100%; height: auto;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+    }
+    figcaption {
+      font-size: 13px; color: var(--fg-mute);
+      line-height: 1.5; margin-top: 10px;
+    }
+    figcaption strong { color: var(--fg); font-weight: 500; }
+    @media (min-width: 960px) {
+      article > figure.chart, .body-main > figure.chart {
+        width: min(1100px, calc(100vw - 3rem));
+        max-width: none;
+        margin-left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+
+    /* Neg list */
+    .neg-list {
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+    }
+    .neg-list-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin: 14px 0 6px;
+    }
+    .neg-list ul { list-style: none; padding: 0; margin: 0; }
+    .neg-list li {
+      padding: 14px 0; border-bottom: 1px solid var(--rule);
+      font-size: 15px; line-height: 1.6; color: var(--fg-mute);
+      margin-bottom: 0;
+    }
+    .neg-list li:last-child { border-bottom: 0; }
+    .neg-list li strong { color: var(--fg); font-weight: 600; }
+
+    /* Break */
+    .break {
+      display: flex; align-items: center; justify-content: center;
+      margin: 3rem 0 2.5rem;
+      color: var(--fg-faint);
+      font-size: 11px; letter-spacing: 0.6em;
+    }
+
+    /* Appendix */
+    details.appendix {
+      margin: 2.4em 0 0; border: 1px solid var(--rule); border-radius: 4px;
+      background: var(--paper);
+    }
+    details.appendix > summary {
+      cursor: pointer; padding: 10px 14px; font-size: 14px; font-weight: 600;
+      color: var(--fg-mute); list-style: none;
+    }
+    details.appendix > summary::-webkit-details-marker { display: none; }
+    details.appendix > summary::before { content: "\25B8"; display: inline-block; width: 16px; color: var(--fg-faint); }
+    details.appendix[open] > summary::before { content: "\25BE"; }
+    details.appendix[open] > summary { border-bottom: 1px solid var(--rule); }
+    details.appendix > :not(summary) { margin-left: 16px; margin-right: 16px; }
+    details.appendix > :last-child { margin-bottom: 16px; }
+
+    /* Reproducibility panel */
+    table.repro th[scope="row"] {
+      width: 8.5em; vertical-align: top; text-transform: none; letter-spacing: 0;
+      font-size: 13px; font-weight: 500; border-bottom: 1px solid var(--rule);
+    }
+    table.repro td { vertical-align: top; border-bottom: 1px solid var(--rule); overflow-wrap: anywhere; }
+
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.8em 0; }
+    .footer { font-size: 12.5px; color: var(--fg-faint); }
+
+    @media (max-width: 480px) {
+      .site-header { padding: 22px 20px 0; }
+      article { padding: 16px 20px 56px; }
+      h1 { font-size: 28px; }
+      .subtitle { font-size: 16px; }
+      .stat-row { grid-template-columns: 1fr; }
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+  <!-- PANES:HEAD:START -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" />
+  <link rel="preload" href="assets/fonts/readout.woff" as="font" type="font/woff" crossorigin />
+  <link rel="stylesheet" href="panes.css?v=19bf0b83" />
+  <script src="ascii.js?v=6f1f421a" defer></script>
+  <!-- PANES:HEAD:END -->
+</head>
+<body class="pn-body panes-post">
+  <!-- PANES:BAR:START -->
+  <div class="split split--inner">
+    <aside class="side">
+      <div class="side__pin">
+        <figure class="side__art">
+          <pre data-landscape data-rows="22" aria-hidden="true">                                             
+                                             
+                                             
+                                             
+                       ==                    
+                    -======                  
+                 :----=======                
+          ::::::::::----=======              
+   :::::----:::::,,,:::--=================   
+    :::-----:::::,..,,:--==================  
+     :::::::::::::,...,:-===-============    
+       ::::::::::::::,,<b>@</b><b>@</b>------========      
+         ,,,,,,,:::--======----------        
+           ,,,..,,::-======-------           
+             ,,...,:-====------              
+              :::,,,::::---                  
+                 ::::::                      
+                                             
+                                             
+                                             
+                                             
+                                             </pre>
+        </figure>
+        <p class="side__name"><a href="/">Stephen<br> Casella<span class="accent">_</span></a></p>
+        <p class="side__bio">I study frozen language models: reading rules and cross-model structures out of their geometry, and adding fixed-size working memory without changing base weights.</p>
+        <nav class="side__nav" aria-label="Site">
+          <a href="research.html" aria-current="true">research</a>
+          <a href="projects.html">software</a>
+          <a href="/#contact">contact</a>
+        </nav>
+      </div>
+      <div class="side__links">
+        <a class="side__grid" href="blog_diversity.html" title="Pick a random integer between 1 and 100 — Qwen3-30B-A3B-Instruct put &gt;95% of its probability among the 100 candidate integers on 4, 42, and 47." aria-label="Pick a random integer between 1 and 100. Qwen3-30B-A3B-Instruct put more than 95% of its probability among the 100 candidate integers on three numbers: 4, 42, and 47. Read the write-up."><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></a>
+        <a href="https://github.com/scasella" rel="me">github.com/scasella</a>
+        <a href="https://huggingface.co/scasella91" rel="me">huggingface.co/scasella91</a>
+        <a href="https://www.linkedin.com/in/stevecasella/" rel="me">linkedin</a>
+      </div>
+    </aside>
+    <div class="split__main">
+      <p class="pn-status">
+        <a href="/">casella.dev</a>
+        <a href="/#flagships">flagships</a>
+        <a href="research.html">write-ups</a>
+        <a href="/#models">adapters</a>
+        <a href="projects.html">repos</a>
+        <a href="/#flagships">latest 2026-12-04</a>
+      </p>
+  <!-- PANES:BAR:END -->
+  <main class="post-main">
+  <article class="post">
+
+        <h1>Llama’s hidden states know more about factual accuracy than its words admit</h1>
+<!-- PANES:META:START -->
+    <p class="post-byline">[ <time datetime="2026-04-25">2026-04-25</time> · updated <time datetime="2026-10-23">2026-10-23</time> ] // Llama 3.1 8B // 8 MIN READ</p>
+  <!-- PANES:META:END -->
+        <p class="subtitle">In this initial study on Llama 3.1 8B, a plain linear probe at layer 19 ranks 742 held-out biography claims at 0.802 AUROC versus 0.541 for the model’s stated confidence—and shows a similarly wide gap on legal QA. I packaged the probes into ProbeMon and pushed the analysis further in the October follow-up.</p>
+
+        <div class="paper-links">
+          <a href="https://github.com/scasella/activation-probes-claim-correctness" class="btn-pill">GitHub repo</a>
+          <a href="blog_fact_probe.html" class="btn-pill">October follow-up (P(True) &amp; circuits)</a>
+        </div>
+
+        <div class="callout">
+          <span class="callout-label">Part 1 of 2</span>
+          <p>This post covers the initial discovery and the <code>ProbeMon</code> toolkit. The <a href="blog_fact_probe.html">October follow-up</a> takes the next step: adding stronger baselines like <code>P(True)</code> and subject popularity, and decomposing which attention heads and neurons carry the probe’s signal.</p>
+        </div>
+
+        <div class="tldr">
+              <span class="tldr-label">TL;DR</span>
+              <p>
+                Ask Llama 3.1 8B Instruct to rate whether individual claims are true, and it mostly shrugs—giving 650 of 742 held-out FActScore biography claims a flat <code>1.0</code> for a near-chance AUROC of <strong>0.541</strong>. Read a single linear direction out of its layer-19 residual stream over the exact same claims, and AUROC jumps to <strong>0.802</strong> (a <strong>+0.262</strong> gain, 95% biography-grouped CI <code>0.180–0.332</code>), while also beating a prevalence-matched constant on Brier score (<code>0.171</code> vs. <code>0.215</code>).
+              </p>
+              <p>
+                On legal QA (MAUD, exploratory), the same recipe opens up almost the exact same gap: <strong>0.771</strong> vs. <strong>0.511</strong> (<code>+0.260</code>), holding its lead even when relabeled by a second judge model without refitting. I released the code and both pretrained layer-19 probes in <a href="#probemon">ProbeMon</a> so you can run or train your own activation probes directly.
+              </p>
+            </div>
+
+            <div class="stat-row">
+              <div class="stat">
+                <span class="k">FActScore probe</span>
+                <div class="v">0.802</div>
+                <div class="s">AUROC on 742 held-out claims vs. 0.541 stated confidence</div>
+              </div>
+              <div class="stat">
+                <span class="k">FActScore Brier</span>
+                <div class="v">0.171</div>
+                <div class="s">Beats prevalence constant (0.215) &amp; stated confidence (0.298)</div>
+              </div>
+              <div class="stat">
+                <span class="k">MAUD legal QA</span>
+                <div class="v">0.771</div>
+                <div class="s">Exploratory AUROC vs. 0.511 stated confidence (+0.260)</div>
+              </div>
+              <div class="stat">
+                <span class="k">Tooling</span>
+                <div class="v">ProbeMon</div>
+                <div class="s">2 pretrained layer-19 probes + CLI &amp; Python API</div>
+              </div>
+            </div>
+
+            <h2 id="setup">How the probe works</h2>
+
+            <p>
+              Long answers are rarely all right or all wrong—one sentence nails the facts and the next invents a citation—so I wanted a signal at the <em>claim</em> level. As a baseline, I gave <code>Llama-3.1-8B-Instruct</code> a fixed list of claims and asked for a JSON confidence score per claim (its <em>stated confidence</em>). Then I compared that against the simplest internal readout I could build: take the layer-19 residual stream, mean-pool it over the claim’s tokens (on FActScore, the sentence the atomic fact came from), standardize, and fit an L2 logistic regression. No feature search, no learned pooling, and a separate probe fit per benchmark.
+            </p>
+
+            <div class="mode-grid">
+              <div class="mode-card">
+                <span class="tag">01 &middot; FActScore</span>
+                <span class="t">Biographies, human labels</span>
+                <span class="desc">157 ChatGPT-written biographies with 4,886 human-labeled atomic facts (<a href="https://arxiv.org/abs/2305.14251">Min et al., 2023</a>), split cleanly by biography into 3,353 train, 791 tuning, and 742 test claims (24 held-out biographies).</span>
+              </div>
+              <div class="mode-card">
+                <span class="tag">02 &middot; MAUD (exploratory)</span>
+                <span class="t">Legal QA, model judges</span>
+                <span class="desc">150 claims split from Llama’s own merger-agreement answers across 135 examples, judged <code>true</code> / <code>partially_true</code> / <code>false</code> by GPT-5.4 (scored via leave-one-out; relabeled by Kimi K2.6 as a cross-check).</span>
+              </div>
+              <div class="mode-card">
+                <span class="tag">03 &middot; FELM-wk</span>
+                <span class="t">World knowledge, small test set</span>
+                <span class="desc">71 human-labeled segments of ChatGPT general-knowledge answers, plus a separate relabeling check on Llama’s own answers.</span>
+              </div>
+            </div>
+
+            <p>
+              On MAUD, Llama rates claims extracted from its own answers with the contract excerpt and question in context. On FActScore and FELM-wk, Llama reads ChatGPT’s text and verifies its claims (up to 20 per batch on FActScore). Binary labels treat only <code>true</code> (MAUD) or supported facts (FActScore, dropping irrelevant ones) as positive. All 95% confidence intervals come from paired bootstraps—resampling whole biographies on FActScore so claims from the same person stay grouped together.
+            </p>
+
+            <h2 id="results">Hidden states beat stated confidence by over 25 AUROC points</h2>
+
+            <figure class="chart">
+              <svg viewBox="0 0 960 460" role="img" aria-label="Stated confidence versus residual probe AUROC across MAUD, FActScore, and FELM">
+                <rect x="0" y="0" width="960" height="460" fill="#ffffff" />
+                <text x="480" y="30" text-anchor="middle" fill="#3B3B39"
+                      font-family="Inter, sans-serif" font-size="18" font-weight="400">
+                  Claim-ranking AUROC: Llama’s stated confidence vs. the probe
+                </text>
+                <text x="480" y="54" text-anchor="middle" fill="#969592"
+                      font-family="Inter, Helvetica Neue, sans-serif" font-size="12">
+                  The probe ranks claims better on FActScore and on MAUD (exploratory). FELM points the same way, but its interval includes zero.
+                </text>
+
+                <line x1="90" y1="380" x2="890" y2="380" stroke="#C8C7C2" stroke-width="1" />
+                <line x1="90" y1="335" x2="890" y2="335" stroke="#E4E3DE" stroke-width="1" />
+                <line x1="90" y1="290" x2="890" y2="290" stroke="#E4E3DE" stroke-width="1" />
+                <line x1="90" y1="245" x2="890" y2="245" stroke="#E4E3DE" stroke-width="1" />
+                <line x1="90" y1="200" x2="890" y2="200" stroke="#E4E3DE" stroke-width="1" />
+                <line x1="90" y1="155" x2="890" y2="155" stroke="#E4E3DE" stroke-width="1" />
+                <line x1="90" y1="110" x2="890" y2="110" stroke="#E4E3DE" stroke-width="1" />
+
+                <text x="78" y="384" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.40</text>
+                <text x="78" y="339" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.50</text>
+                <text x="78" y="294" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.60</text>
+                <text x="78" y="249" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.70</text>
+                <text x="78" y="204" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.80</text>
+                <text x="78" y="159" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.90</text>
+                <text x="78" y="114" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">1.00</text>
+
+                <line x1="90" y1="335" x2="890" y2="335" stroke="#969592" stroke-width="1" stroke-dasharray="4 4" opacity="0.7" />
+                <text x="884" y="328" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="10">chance</text>
+
+                <!-- y = 380 - (AUROC - 0.4) * 450; whiskers are the 95% bootstrap intervals -->
+                <!-- MAUD group: center 234 -->
+                <rect x="184" y="330" width="44" height="50" fill="#969592" opacity="0.55" />
+                <line x1="206" y1="291" x2="206" y2="375" stroke="#3B3B39" stroke-width="1" opacity="0.45" />
+                <line x1="200" y1="291" x2="212" y2="291" stroke="#3B3B39" stroke-width="1" opacity="0.45" />
+                <line x1="200" y1="375" x2="212" y2="375" stroke="#3B3B39" stroke-width="1" opacity="0.45" />
+                <rect x="240" y="213" width="44" height="167" fill="#3B3B39" />
+                <line x1="262" y1="183" x2="262" y2="251" stroke="#969592" stroke-width="1" />
+                <line x1="256" y1="183" x2="268" y2="183" stroke="#969592" stroke-width="1" />
+                <line x1="256" y1="251" x2="268" y2="251" stroke="#969592" stroke-width="1" />
+
+                <!-- FActScore group: center 494 -->
+                <rect x="444" y="316" width="44" height="64" fill="#969592" opacity="0.55" />
+                <!-- FActScore whiskers: biography-grouped bootstrap (self 0.495-0.589, probe 0.748-0.848) -->
+                <line x1="466" y1="295" x2="466" y2="337" stroke="#3B3B39" stroke-width="1" opacity="0.45" />
+                <line x1="460" y1="295" x2="472" y2="295" stroke="#3B3B39" stroke-width="1" opacity="0.45" />
+                <line x1="460" y1="337" x2="472" y2="337" stroke="#3B3B39" stroke-width="1" opacity="0.45" />
+                <rect x="500" y="199" width="44" height="181" fill="#3B3B39" />
+                <line x1="522" y1="178" x2="522" y2="223" stroke="#969592" stroke-width="1" />
+                <line x1="516" y1="178" x2="528" y2="178" stroke="#969592" stroke-width="1" />
+                <line x1="516" y1="223" x2="528" y2="223" stroke="#969592" stroke-width="1" />
+
+                <!-- FELM group: center 754 -->
+                <rect x="704" y="330" width="44" height="50" fill="#969592" opacity="0.4" />
+                <line x1="726" y1="257" x2="726" y2="383" stroke="#3B3B39" stroke-width="1" opacity="0.35" />
+                <line x1="720" y1="257" x2="732" y2="257" stroke="#3B3B39" stroke-width="1" opacity="0.35" />
+                <line x1="720" y1="383" x2="732" y2="383" stroke="#3B3B39" stroke-width="1" opacity="0.35" />
+                <rect x="760" y="267" width="44" height="113" fill="#3B3B39" opacity="0.7" />
+                <line x1="782" y1="193" x2="782" y2="338" stroke="#969592" stroke-width="1" />
+                <line x1="776" y1="193" x2="788" y2="193" stroke="#969592" stroke-width="1" />
+                <line x1="776" y1="338" x2="788" y2="338" stroke="#969592" stroke-width="1" />
+
+                <!-- value labels above the upper end of each interval -->
+                <text x="206" y="284" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.511</text>
+                <text x="262" y="176" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.771</text>
+                <text x="466" y="288" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.541</text>
+                <text x="522" y="171" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.802</text>
+                <text x="726" y="250" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.511</text>
+                <text x="782" y="186" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.652</text>
+
+                <!-- delta annotations under bars -->
+                <text x="234" y="408" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="13">MAUD (exploratory)</text>
+                <text x="234" y="424" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">difference +0.260</text>
+                <text x="494" y="408" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="13">FActScore</text>
+                <text x="494" y="424" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">difference +0.262</text>
+                <text x="754" y="408" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="13">FELM-wk</text>
+                <text x="754" y="424" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">difference +0.141 (includes 0)</text>
+
+                <!-- legend top right -->
+                <rect x="600" y="76" width="22" height="10" fill="#969592" opacity="0.55" />
+                <text x="630" y="85" fill="#3B3B39" font-family="Inter, sans-serif" font-size="12">Stated confidence</text>
+                <rect x="744" y="76" width="22" height="10" fill="#3B3B39" />
+                <text x="774" y="85" fill="#3B3B39" font-family="Inter, sans-serif" font-size="12">Probe</text>
+
+                <text x="90" y="448" fill="#969592" font-family="Inter, sans-serif" font-size="11">
+                  Thin lines show 95% bootstrap intervals.
+                </text>
+              </svg>
+              <figcaption>
+                <strong>Figure 1.</strong> Layer-19 linear probe vs. Llama’s stated confidence across all three benchmarks (95% paired bootstrap intervals; biography-grouped on FActScore).
+              </figcaption>
+            </figure>
+
+            <div class="table-wrap">
+              <div class="table-label"><span class="id">Table 01</span>Layer-19 probe vs. stated confidence across datasets</div>
+              <table>
+                <thead>
+                  <tr>
+                    <th>Dataset</th>
+                    <th>Labels</th>
+                    <th>Stated confidence</th>
+                    <th>Probe</th>
+                    <th>Difference</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr class="highlight">
+                    <td>FActScore</td>
+                    <td>Human-labeled atomic facts</td>
+                    <td class="num">0.541 [0.495, 0.589]</td>
+                    <td class="num pos">0.802 [0.748, 0.848]</td>
+                    <td class="num pos">+0.262 [0.180, 0.332]</td>
+                  </tr>
+                  <tr class="highlight">
+                    <td>MAUD (exploratory)</td>
+                    <td>GPT-5.4 judge</td>
+                    <td class="num">0.511 [0.411, 0.597]</td>
+                    <td class="num pos">0.771 [0.687, 0.838]</td>
+                    <td class="num pos">+0.260 [0.137, 0.387]</td>
+                  </tr>
+                  <tr>
+                    <td>FELM-wk</td>
+                    <td>Human-labeled segments</td>
+                    <td class="num">0.511 [0.393, 0.673]</td>
+                    <td class="num">0.652 [0.493, 0.815]</td>
+                    <td class="num">+0.141 [&minus;0.063, 0.320]</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <p>
+              FActScore is the cleanest headline result: human labels, a single held-out test pass across 24 unseen biographies, and a <strong>+0.262</strong> AUROC lead (<code>0.802</code> vs. <code>0.541</code>; claim-level bootstrap gives <code>0.217–0.304</code>). Llama’s verbal self-rating collapses into overconfidence—650 of the 742 claims get a <code>1.0</code>—whereas its layer-19 activations separate true from false claims cleanly without touching a single extra forward pass.
+            </p>
+            <p>
+              That advantage carries over to probability calibration on FActScore. With 509 of 742 test claims true (68.6%), always predicting the base rate gives a Brier score of <code>0.215</code> (guessing 0.5 gives <code>0.25</code>). Stated confidence lands at <code>0.298</code>—worse than guessing 50/50—while the linear probe drops Brier error to <strong>0.171</strong>, beating the prevalence constant by <code>0.044</code> (<code>[0.009, 0.075]</code> biography-grouped, <code>[0.024, 0.063]</code> claim-level). On MAUD (62 of 150 true, 41%), the probe ranks well (<code>0.771</code> AUROC) but sits right at the prevalence constant on Brier score (<code>0.244</code> vs. <code>0.242</code>; stated confidence <code>0.580</code>).
+            </p>
+
+            <h2 id="maud-judges">Checking legal QA against a second judge</h2>
+
+            <p>
+              Because MAUD’s training labels came from GPT-5.4, I wanted to make sure the legal-QA probe wasn’t just memorizing one judge’s quirks. I relabeled all 150 claims with Kimi K2.6 using the same prompt and scored the <em>exact same frozen probe</em> without refitting. The lead stayed right there: <strong>0.707</strong> <code>[0.627, 0.792]</code> for the probe vs. <strong>0.466</strong> <code>[0.413, 0.604]</code> for stated confidence, a paired gain of <strong>+0.241</strong> <code>[0.075, 0.320]</code>.
+            </p>
+            <p>
+              Method ordering didn’t budge under the second judge either (appendix, Figure 2 &amp; Table 02): stated confidence &lt; Goodfire SAE probe (<code>0.677</code> / <code>0.652</code>) &lt; residual-stream probe (<code>0.771</code> / <code>0.707</code>) &lt; asking GPT-5.4 directly (<code>0.944</code> / <code>0.872</code>). On the 110 claims where both judges agreed (Cohen’s kappa <code>0.572</code>), the residual probe climbed to <strong>0.793</strong> vs. <code>0.486</code> for stated confidence.
+            </p>
+
+            <h2 id="probemon">Inspecting activations in practice with ProbeMon</h2>
+
+            <p>
+              Rather than leave the probes buried in experiment scripts, I packaged the workflow into <a href="https://github.com/scasella/activation-probes-claim-correctness/tree/309b8e3c9413acd3f3c7dd09052ba62d983f700a/library">ProbeMon</a> inside the repo. It ships with both pretrained layer-19 probes (<code>biography-llama-3.1-8b-v1</code> from FActScore and <code>legal-qa-llama-3.1-8b-v1</code> from MAUD), a <code>fit_probe</code> helper for your own labeled claims, dataset loaders, and a small CLI (<code>probemon list-probes</code>, <code>score</code>, <code>train</code>) that guards against scoring mismatched base models.
+            </p>
+
+            <h2 id="caveats">Caveats, label traps, and the October follow-up</h2>
+
+            <p>
+              This Stage 1 study proves there is a strong linear correctness signal sitting in layer 19, while leaving a few honest boundaries worth keeping in view:
+            </p>
+            <ul>
+              <li><strong>Stated confidence is a soft baseline—and popularity confounds pooled biographies.</strong> In the <a href="blog_fact_probe.html">October follow-up</a>, I pit the probe against much tougher baselines like <code>P(True)</code> and Wikipedia pageviews, compare claims within the same biography to hold popularity fixed, and trace the probe’s signal down to individual heads and neurons.</li>
+              <li><strong>MAUD is exploratory.</strong> Its 150 claims span 135 source examples and were scored with ungrouped leave-one-out rather than example-grouped splits; both judges are language models, and the 30-claim blinded legal audit in the repo is still unlabeled.</li>
+              <li><strong>Watch what your labels actually measure.</strong> On FELM-wk’s 71 ChatGPT segments, the probe’s +0.141 edge had a wide interval crossing zero (<code>−0.063</code> to <code>0.320</code>). When I tried judge-labeling 52 segments of Llama’s own FELM answers against short references, 43 came back <code>false</code>—yet adding fuller source pages and a <code>not_enough_evidence</code> option moved 28 of those 43 into <code>not_enough_evidence</code> (30 total, 57.7%, leaving just 6 <code>false</code>, 12 <code>partially_true</code>, and 4 <code>true</code>). Reference-bounded judges can easily end up scoring reference coverage rather than factual truth.</li>
+              <li><strong>Single model, single layer, separate probes.</strong> Everything here uses layer 19 of Llama 3.1 8B Instruct (chosen to match the Goodfire SAE), and cross-domain probe transfer was not tested here. Full controls, judge-agreement tables, and artifact links live in the <a href="https://github.com/scasella/activation-probes-claim-correctness">GitHub repo</a>.</li>
+            </ul>
+
+            <h2 id="related-work">Related work</h2>
+
+            <ul>
+              <li><strong>Factuality probes for long-form text.</strong> <a href="https://aclanthology.org/2025.findings-emnlp.880/">Han et al. (2025)</a> pioneered lightweight hidden-state probes for atomic claims across Llama 3B–405B and Gemma 2 9B, outperforming semantic entropy, <code>P(True)</code>, SelfCheckGPT, and verbalized confidence. This initial study fits directly on FActScore’s human labels with biography-grouped intervals and explores legal QA; the <a href="blog_fact_probe.html">follow-up</a> adds <code>P(True)</code>, popularity controls, and component decomposition.</li>
+              <li><strong>Verbal uncertainty.</strong> <a href="https://arxiv.org/abs/2205.14334">Lin, Hilton, and Evans (2022)</a> and <a href="https://arxiv.org/abs/2207.05221">Kadavath et al. (2022)</a> study when language models can verbalize or self-evaluate their own accuracy.</li>
+              <li><strong>Truthfulness probes.</strong> <a href="https://arxiv.org/abs/2304.13734">Azaria and Mitchell (2023)</a>, <a href="https://arxiv.org/abs/2212.03827">Burns et al. (2023)</a>, and <a href="https://arxiv.org/abs/2310.06824">Marks and Tegmark (2024)</a> uncover linear truth directions on controlled statement sets.</li>
+              <li><strong>Uncertainty &amp; hallucination detection.</strong> <a href="https://www.nature.com/articles/s41586-024-07421-0">Farquhar et al. (2024)</a>, <a href="https://arxiv.org/abs/2406.15927">Kossen et al. (2024)</a>, and <a href="https://arxiv.org/abs/2509.03531">Obeso et al. (2025)</a> detect hallucinations via semantic entropy or token-level entity probes rather than per-claim scoring.</li>
+            </ul>
+
+            <h2 id="reproducibility">Reproducibility</h2>
+            <table class="repro">
+              <tbody>
+                <tr><th scope="row">Model &amp; probe</th><td><code>meta-llama/Llama-3.1-8B-Instruct</code>, layer-19 residual stream (plus Goodfire’s <code>goodfire-llama-3.1-8b-instruct</code> layer-19 SAE for the appendix comparison). Standardized L2 logistic regression: <code>C = 0.01</code> on FActScore, <code>C = 1.0</code> leave-one-out on MAUD.</td></tr>
+                <tr><th scope="row">Data &amp; splits</th><td>FActScore (ChatGPT): 4,886 human-labeled facts split by biography into 3,353 / 791 / 742 (24 test biographies). MAUD: 150 claims across 135 examples (GPT-5.4 &amp; Kimi K2.6 judges). FELM-wk: 71 test segments.</td></tr>
+                <tr><th scope="row">Intervals &amp; artifacts</th><td>Paired bootstraps (seed 20260424): 10,000 biography-grouped resamples on FActScore (<a href="https://github.com/scasella/activation-probes-claim-correctness/blob/665dc2580c924a3ba53841e15f86acd35d0b7f46/scripts/grouped_bootstrap_factscore.py"><code>grouped_bootstrap_factscore.py</code></a>, runnable without a GPU on public scores) and 1,000 claim-level resamples on MAUD and FELM.</td></tr>
+                <tr><th scope="row">Code &amp; continuation</th><td><a href="https://github.com/scasella/activation-probes-claim-correctness/tree/665dc2580c924a3ba53841e15f86acd35d0b7f46">scasella/activation-probes-claim-correctness @ 665dc25</a> (code, ProbeMon library, pretrained probes, per-claim FActScore test scores, and JSON result files). Continued in the <a href="blog_fact_probe.html">October follow-up</a>.</td></tr>
+              </tbody>
+            </table>
+
+            <details class="appendix">
+              <summary>Appendix: MAUD judge checks, FActScore splits, and SAE decomposition</summary>
+
+              <h3>Four MAUD methods under two judges</h3>
+              <p>
+                Comparing all four MAUD scorers—Llama’s stated confidence, a probe on Goodfire layer-19 SAE features, the layer-19 residual probe, and GPT-5.4 asked directly—shows the exact same method ordering under both GPT-5.4 and Kimi K2.6 labels:
+              </p>
+
+              <figure class="chart">
+                <svg viewBox="0 0 960 460" role="img" aria-label="MAUD method AUROC under GPT-5.4 vs Kimi K2.6 judges">
+                  <rect x="0" y="0" width="960" height="460" fill="#ffffff" />
+                  <text x="480" y="30" text-anchor="middle" fill="#3B3B39"
+                        font-family="Inter, sans-serif" font-size="18" font-weight="400">
+                    How each MAUD method does under two judges
+                  </text>
+                  <text x="480" y="54" text-anchor="middle" fill="#969592"
+                        font-family="Inter, Helvetica Neue, sans-serif" font-size="12">
+                    The order of the methods stays the same under the second judge. The GPT-5.4 scorer drops the most.
+                  </text>
+
+                  <line x1="120" y1="380" x2="880" y2="380" stroke="#C8C7C2" stroke-width="1" />
+                  <line x1="120" y1="335" x2="880" y2="335" stroke="#E4E3DE" stroke-width="1" />
+                  <line x1="120" y1="290" x2="880" y2="290" stroke="#E4E3DE" stroke-width="1" />
+                  <line x1="120" y1="245" x2="880" y2="245" stroke="#E4E3DE" stroke-width="1" />
+                  <line x1="120" y1="200" x2="880" y2="200" stroke="#E4E3DE" stroke-width="1" />
+                  <line x1="120" y1="155" x2="880" y2="155" stroke="#E4E3DE" stroke-width="1" />
+                  <line x1="120" y1="110" x2="880" y2="110" stroke="#E4E3DE" stroke-width="1" />
+
+                  <text x="108" y="384" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.40</text>
+                  <text x="108" y="339" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.50</text>
+                  <text x="108" y="294" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.60</text>
+                  <text x="108" y="249" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.70</text>
+                  <text x="108" y="204" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.80</text>
+                  <text x="108" y="159" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.90</text>
+                  <text x="108" y="114" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">1.00</text>
+
+                  <line x1="120" y1="335" x2="880" y2="335" stroke="#969592" stroke-width="1" stroke-dasharray="4 4" opacity="0.7" />
+                  <text x="874" y="328" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="10">chance</text>
+
+                  <!-- y = 380 - (AUROC - 0.4) * 450 -->
+                  <!-- Self-report -->
+                  <rect x="195" y="330" width="32" height="50" fill="#3B3B39" opacity="0.7" />
+                  <rect x="231" y="350" width="32" height="30" fill="#5C8A95" opacity="0.7" />
+                  <text x="211" y="322" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="10">.511</text>
+                  <text x="247" y="342" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="10">.466</text>
+                  <text x="229" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="13">Stated confidence</text>
+                  <text x="229" y="420" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">&minus;0.045</text>
+
+                  <!-- SAE probe -->
+                  <rect x="385" y="255" width="32" height="125" fill="#3B3B39" opacity="0.7" />
+                  <rect x="421" y="267" width="32" height="113" fill="#5C8A95" opacity="0.7" />
+                  <text x="401" y="247" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="10">.677</text>
+                  <text x="437" y="259" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="10">.652</text>
+                  <text x="419" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="13">SAE probe</text>
+                  <text x="419" y="420" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">&minus;0.024</text>
+
+                  <!-- Residual probe -->
+                  <rect x="575" y="213" width="32" height="167" fill="#3B3B39" opacity="0.7" />
+                  <rect x="611" y="242" width="32" height="138" fill="#5C8A95" opacity="0.7" />
+                  <text x="591" y="205" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="10">.771</text>
+                  <text x="627" y="234" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="10">.707</text>
+                  <text x="609" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="13">Residual probe</text>
+                  <text x="609" y="420" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">&minus;0.064</text>
+
+                  <!-- GPT-5.4 scorer -->
+                  <rect x="775" y="135" width="32" height="245" fill="#3B3B39" />
+                  <rect x="811" y="168" width="32" height="212" fill="#5C8A95" opacity="0.85" />
+                  <text x="791" y="127" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="10">.944</text>
+                  <text x="827" y="160" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="10">.872</text>
+                  <text x="809" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="13">GPT-5.4 scorer</text>
+                  <text x="809" y="420" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">&minus;0.071 *</text>
+
+                  <!-- legend top right -->
+                  <rect x="500" y="76" width="22" height="10" fill="#3B3B39" opacity="0.7" />
+                  <text x="530" y="85" fill="#3B3B39" font-family="Inter, sans-serif" font-size="12">GPT-5.4 judge</text>
+                  <rect x="640" y="76" width="22" height="10" fill="#5C8A95" opacity="0.7" />
+                  <text x="670" y="85" fill="#3B3B39" font-family="Inter, sans-serif" font-size="12">Kimi K2.6 judge</text>
+
+                  <text x="120" y="448" fill="#969592" font-family="Inter, sans-serif" font-size="11">
+                    Numbers below each pair: AUROC change from GPT-5.4 labels to Kimi labels. * Paired bootstrap estimate of this drop: 0.080 [0.019, 0.149].
+                  </text>
+                </svg>
+                <figcaption>
+                  <strong>Figure 2.</strong> All four MAUD scorers under GPT-5.4 and Kimi K2.6 labels. Asking GPT-5.4 directly drops the most under Kimi labels (paired bootstrap drop <code>0.080 [0.019, 0.149]</code>; per-judge bars predate tie-averaging, see <a href="https://github.com/scasella/activation-probes-claim-correctness/blob/309b8e3c9413acd3f3c7dd09052ba62d983f700a/artifacts/runs/maud_bootstrap_ci_v2.json">notes</a>).
+                </figcaption>
+              </figure>
+
+              <div class="table-wrap">
+                <div class="table-label"><span class="id">Table 02</span>The four MAUD methods, with 95% intervals</div>
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Method</th>
+                      <th>AUROC, GPT-5.4 judge</th>
+                      <th>AUROC, Kimi judge</th>
+                      <th>AUROC on agreed claims</th>
+                      <th>Brier on agreed claims</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>Stated confidence</td>
+                      <td class="num">0.511 [0.411, 0.597]</td>
+                      <td class="num">0.466 [0.413, 0.604]</td>
+                      <td class="num">0.486 [0.392, 0.598]</td>
+                      <td class="num">0.509 [0.400, 0.600]</td>
+                    </tr>
+                    <tr class="highlight">
+                      <td>GPT-5.4 scorer</td>
+                      <td class="num pos">0.944 [0.906, 0.984]</td>
+                      <td class="num pos">0.872 [0.807, 0.926]</td>
+                      <td class="num pos">0.981 [0.931, 1.000]</td>
+                      <td class="num pos">0.101 [0.064, 0.144]</td>
+                    </tr>
+                    <tr>
+                      <td>Residual probe</td>
+                      <td class="num pos">0.771 [0.687, 0.838]</td>
+                      <td class="num pos">0.707 [0.627, 0.792]</td>
+                      <td class="num pos">0.793 [0.709, 0.870]</td>
+                      <td class="num">0.231 [0.166, 0.299]</td>
+                    </tr>
+                    <tr>
+                      <td>SAE probe</td>
+                      <td class="num">0.677 [0.582, 0.763]</td>
+                      <td class="num">0.652 [0.563, 0.735]</td>
+                      <td class="num">0.712 [0.616, 0.812]</td>
+                      <td class="num">0.268 [0.193, 0.350]</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              <p>
+                The residual probe edges out the SAE probe on point estimates (<code>+0.094 [0.003, 0.180]</code> under GPT-5.4, <code>+0.055 [&minus;0.039, 0.150]</code> under Kimi, <code>+0.081 [&minus;0.021, 0.185]</code> on agreed claims). Agreement between GPT-5.4 and Kimi K2.6 across the 150 claims is <code>73.3%</code> (110/150; Cohen’s kappa <code>0.572 [0.456, 0.682]</code>), with most disagreements on <code>partially_true</code> (full breakdown in the repo’s <a href="https://github.com/scasella/activation-probes-claim-correctness/blob/309b8e3c9413acd3f3c7dd09052ba62d983f700a/artifacts/runs/maud_judge_agreement_analysis.json"><code>maud_judge_agreement_analysis.json</code></a>).
+              </p>
+
+              <h3>FActScore across the three splits</h3>
+
+              <figure class="chart">
+                <svg viewBox="0 0 960 420" role="img" aria-label="FActScore residual probe AUROC across train, tuning, and test splits">
+                  <rect x="0" y="0" width="960" height="420" fill="#ffffff" />
+                  <text x="480" y="30" text-anchor="middle" fill="#3B3B39"
+                        font-family="Inter, sans-serif" font-size="18" font-weight="400">
+                    FActScore probe across the three splits
+                  </text>
+                  <text x="480" y="54" text-anchor="middle" fill="#969592"
+                        font-family="Inter, Helvetica Neue, sans-serif" font-size="12">
+                    AUROC was 0.939 on training, 0.728 on tuning, and 0.802 on test.
+                  </text>
+
+                  <line x1="140" y1="340" x2="840" y2="340" stroke="#C8C7C2" stroke-width="1" />
+                  <line x1="140" y1="295" x2="840" y2="295" stroke="#E4E3DE" stroke-width="1" />
+                  <line x1="140" y1="250" x2="840" y2="250" stroke="#E4E3DE" stroke-width="1" />
+                  <line x1="140" y1="205" x2="840" y2="205" stroke="#E4E3DE" stroke-width="1" />
+                  <line x1="140" y1="160" x2="840" y2="160" stroke="#E4E3DE" stroke-width="1" />
+                  <line x1="140" y1="115" x2="840" y2="115" stroke="#E4E3DE" stroke-width="1" />
+
+                  <text x="128" y="344" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.40</text>
+                  <text x="128" y="299" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.50</text>
+                  <text x="128" y="254" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.60</text>
+                  <text x="128" y="209" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.70</text>
+                  <text x="128" y="164" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.80</text>
+                  <text x="128" y="119" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0.90</text>
+
+                  <!-- self-report reference at 0.541 -> y = 340 - (0.541-0.4)/0.5 * 225 = 340 - 63.45 = 276.55 -->
+                  <line x1="140" y1="277" x2="840" y2="277" stroke="#969592" stroke-width="1" stroke-dasharray="4 4" opacity="0.7" />
+                  <text x="834" y="270" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="10">stated confidence .541</text>
+
+                  <!-- chance line at 0.5 -> y = 340 - 0.1/0.5 * 225 = 340 - 45 = 295 -->
+                  <line x1="140" y1="295" x2="840" y2="295" stroke="#C8C7C2" stroke-width="1" stroke-dasharray="2 4" opacity="0.6" />
+                  <text x="834" y="289" text-anchor="end" fill="#C8C7C2" font-family="Inter, sans-serif" font-size="10">chance .500</text>
+
+                  <!-- positions: train 240, val 490, test 740 -->
+                  <!-- y mapping: y = 340 - (val - 0.4) / 0.5 * 225 -->
+                  <!-- 0.939: y = 340 - 242.55 = 97.45 -->
+                  <!-- 0.728: y = 340 - 147.6 = 192.4 -->
+                  <!-- 0.802: y = 340 - 180.9 = 159.1 -->
+
+                  <polyline points="240,97 490,192 740,159"
+                            fill="none" stroke="#5C8A95" stroke-width="2.5"
+                            stroke-linecap="round" stroke-linejoin="round" />
+                  <polygon points="240,97 490,192 740,159 740,340 240,340"
+                           fill="#5C8A95" opacity="0.06" />
+
+                  <circle cx="240" cy="97" r="5" fill="#3B3B39" />
+                  <circle cx="490" cy="192" r="4.5" fill="#5C8A95" />
+                  <circle cx="740" cy="159" r="5" fill="#3B3B39" />
+
+                  <text x="240" y="86" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.939</text>
+                  <text x="490" y="184" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.728</text>
+                  <text x="740" y="148" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.802</text>
+
+                  <text x="240" y="365" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="13">train</text>
+                  <text x="240" y="382" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">3,353 claims</text>
+                  <text x="490" y="365" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="13">tuning</text>
+                  <text x="490" y="382" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">791 claims</text>
+                  <text x="740" y="365" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="13">test</text>
+                  <text x="740" y="382" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">742 claims</text>
+
+                  <text x="140" y="408" fill="#969592" font-family="Inter, sans-serif" font-size="11">
+                    Split by biography, so facts from one biography never appear in two splits.
+                  </text>
+                </svg>
+                <figcaption>
+                  <strong>Figure 3.</strong> FActScore residual probe across biography-grouped splits (train 0.939, tuning 0.728, test 0.802).
+                </figcaption>
+              </figure>
+
+              <h3>Does the MAUD probe collapse to a few SAE features?</h3>
+              <p>
+                No—projecting the MAUD probe direction onto Goodfire’s layer-19 SAE features spreads across many features at roughly random-direction concentration (<a href="https://github.com/scasella/activation-probes-claim-correctness/blob/309b8e3c9413acd3f3c7dd09052ba62d983f700a/docs/probe_interpretation.md"><code>probe_interpretation.md</code></a>). The <a href="blog_fact_probe.html">October follow-up</a> decomposes the FActScore probe directly into attention heads and MLP neurons.
+              </p>
+            </details>
+
+            <!-- PANES:NEXT:START -->
+    <nav class="post-next" aria-label="More research">
+      <a href="blog_multipersona_rl.html"><span>next →</span><span>Doubling competition-math accuracy by training on the goldilocks slice</span></a>
+      <a class="post-next__all" href="research.html">← all research</a>
+    </nav>
+  <!-- PANES:NEXT:END -->
+  </article>
+  </main>
+  <!-- PANES:FOOT:START -->
+    <footer class="pn-foot">
+      <p>Personal projects. Not affiliated with or endorsed by my employer. No employer data, infrastructure, or confidential information used.</p>
+    </footer>
+    </div>
+  </div>
+  <!-- PANES:FOOT:END -->
+</body>
+</html>

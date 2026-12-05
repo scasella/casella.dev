@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Finding 25 bugs in free-threaded CPython with agents and formal specs | Stephen Casella</title>
+  <meta name="description" content="Claude Opus 5.5 agents found 25 reproducible bugs in free-threaded CPython (two fixes already merged upstream), plus 92 call-site sweep findings. A TLA+ locking spec predicted a real deadlock, was proved in TLAPS and Lean 4, and mapped five gaps against 36.1M real trace events." />
+  <meta name="author" content="Stephen Casella" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#17160c" />
+  <link rel="canonical" href="https://casella.dev/blog_cpython_ft.html" />
+  <meta property="og:site_name" content="Stephen Casella" />
+  <meta property="og:title" content="Finding 25 bugs in free-threaded CPython with agents and formal specs" />
+  <meta property="og:description" content="25 reproducible bugs in no-GIL CPython, two fixes merged upstream (one already in Python 3.15.1), 92 sweep findings, and a locking spec proved in TLAPS and Lean 4 and checked against 36.1M real trace events." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://casella.dev/blog_cpython_ft.html" />
+  <meta property="og:image" content="https://casella.dev/assets/og/blog_cpython_ft.png" />
+  <meta property="og:image:secure_url" content="https://casella.dev/assets/og/blog_cpython_ft.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Share card for the write-up: 25 bugs in free-threaded CPython, found by agents." />
+  <meta property="article:author" content="Stephen Casella" />
+  <meta property="article:published_time" content="2026-09-25" />
+  <meta property="article:modified_time" content="2026-10-23" />
+  <meta property="article:tag" content="formal verification" />
+  <meta property="article:tag" content="CPython" />
+  <meta property="article:tag" content="free-threading" />
+  <meta property="article:tag" content="TLA+" />
+  <meta property="article:tag" content="Lean" />
+  <meta property="article:tag" content="AI agents" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Finding 25 bugs in free-threaded CPython with agents and formal specs" />
+  <meta name="twitter:description" content="25 reproducible bugs in no-GIL CPython, two fixes merged upstream (one already in Python 3.15.1), 92 sweep findings, and a locking spec proved in TLAPS and Lean 4 and checked against 36.1M real trace events." />
+  <meta name="twitter:image" content="https://casella.dev/assets/og/blog_cpython_ft.png" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-2RSWDWW67D"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-2RSWDWW67D');
+  </script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "BlogPosting",
+      "headline": "Finding 25 bugs in free-threaded CPython with agents and formal specs",
+      "description": "Claude Opus 5.5 agents found 25 reproducible bugs in free-threaded CPython (two fixes already merged upstream), plus 92 call-site sweep findings. A TLA+ locking spec predicted a real deadlock, was proved in TLAPS and Lean 4, and mapped five gaps against 36.1M real trace events.",
+      "url": "https://casella.dev/blog_cpython_ft.html",
+      "mainEntityOfPage": "https://casella.dev/blog_cpython_ft.html",
+      "image": "https://casella.dev/assets/og/blog_cpython_ft.png",
+      "datePublished": "2026-09-25",
+      "dateModified": "2026-10-23",
+      "author": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/",
+        "sameAs": [
+          "https://github.com/scasella",
+          "https://www.linkedin.com/in/stevecasella/"
+        ]
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "keywords": [
+        "formal verification",
+        "CPython",
+        "free-threading",
+        "no-GIL",
+        "TLA+",
+        "TLAPS",
+        "Lean 4",
+        "AI agents",
+        "Claude Opus 5.5",
+        "concurrency bugs"
+      ]
+    }
+  </script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:           #fafaf8;
+      --paper:        #ffffff;
+      --fg:           #222;
+      --fg-mute:      #555;
+      --fg-faint:     #8a8a85;
+      --rule:         #e2e2dd;
+      --hi:           #f3f2ec;
+      --link:         #1a5fb4;
+      --link-visited: #5a3aa3;
+      --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 16.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(0,0,0,0.08); color: inherit; }
+
+    .site-header {
+      max-width: 720px; margin: 0 auto; padding: 28px 24px 0;
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 13px; color: var(--fg-mute);
+    }
+    .site-header a {
+      color: var(--fg-mute); text-decoration: none;
+      border-bottom: 1px dotted var(--fg-faint); padding-bottom: 1px;
+    }
+    .site-header a:hover { color: var(--fg); border-bottom-color: var(--fg); }
+
+    article {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 24px 64px;
+    }
+    .meta, .date {
+      color: var(--fg-faint); font-size: 13px;
+      margin-bottom: 8px; text-transform: none; letter-spacing: 0;
+    }
+
+    h1 {
+      font-size: 32px; line-height: 1.22; font-weight: 600;
+      margin: 0 0 10px; letter-spacing: -0.01em; color: #111;
+    }
+    .subtitle {
+      color: var(--fg-mute); font-size: 17px; font-weight: 400;
+      line-height: 1.5; margin: 0 0 24px;
+    }
+    h2 {
+      font-size: 22px; font-weight: 600; line-height: 1.3;
+      margin: 1.9em 0 0.5em; letter-spacing: -0.005em; color: #111;
+    }
+    h3 { font-size: 17px; font-weight: 600; margin: 1.5em 0 0.35em; }
+
+    p { margin: 0 0 0.9em; }
+    ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+    li { margin-bottom: 0.35em; }
+    li::marker { color: var(--fg-faint); }
+
+    a { color: var(--link); text-decoration: underline; text-decoration-color: rgba(26,95,180,0.4); }
+    a:visited { color: var(--link-visited); }
+    a:hover { text-decoration-color: var(--link); }
+
+    code {
+      font-family: var(--font-mono); font-size: 0.85em;
+      background: var(--hi); padding: 1px 5px; border-radius: 3px;
+    }
+    pre {
+      background: var(--hi); padding: 14px 18px; border-radius: 8px;
+      overflow-x: auto; margin: 1em 0; font-size: 13px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+    strong { font-weight: 600; color: var(--fg); }
+    em { font-style: italic; }
+
+    blockquote {
+      margin: 1em 0; padding: 6px 0 6px 18px;
+      border-left: 3px solid var(--rule); color: var(--fg-mute);
+    }
+    blockquote p { font-size: 15.5px; margin: 0; }
+
+    /* Paper links / pill button */
+    .paper-links {
+      display: flex; align-items: center; gap: 0.75rem;
+      margin: 18px 0 8px; flex-wrap: wrap;
+    }
+    .paper-links .btn-pill {
+      font-size: 13px; line-height: 1; color: var(--fg);
+      text-decoration: none; background: var(--paper);
+      border: 1px solid var(--rule); border-radius: 999px;
+      padding: 0.55rem 0.95rem 0.65rem;
+      transition: background 200ms ease;
+    }
+    .paper-links .btn-pill:hover { background: var(--hi); }
+
+    /* TL;DR */
+    .tldr {
+      margin: 1.2em 0 1.6em;
+      padding: 14px 18px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      font-size: 15.5px;
+    }
+    .tldr-label, .tldr .label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .tldr p { font-size: 15.5px; line-height: 1.6; color: var(--fg); margin: 0; }
+    .tldr p + p { margin-top: 0.6em; }
+
+    /* Callout */
+    .callout {
+      margin: 1.5em 0; padding: 14px 18px;
+      background: var(--hi); border-radius: 6px;
+    }
+    .callout-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-mute); margin-bottom: 8px;
+    }
+    .callout p { font-size: 15px; line-height: 1.55; color: var(--fg); margin: 0; }
+
+    /* Stat row */
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0;
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+    @media (min-width: 600px) {
+      .stat-row { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stat {
+      padding: 16px 18px;
+      border-right: 1px solid var(--rule);
+    }
+    .stat:first-child { padding-left: 0; }
+    .stat:last-child { border-right: 0; }
+    @media (max-width: 599px) {
+      .stat:nth-child(2n) { border-right: 0; }
+      .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+    }
+    .stat .k {
+      display: block;
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .stat .v {
+      font-size: 22px; font-weight: 600; color: var(--fg);
+      line-height: 1.1; letter-spacing: -0.01em;
+    }
+    .stat .s {
+      font-size: 12px; color: var(--fg-faint);
+      margin-top: 6px; line-height: 1.4;
+    }
+
+    /* Mode grid */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin: 1.5em 0;
+    }
+    @media (min-width: 600px) { .mode-grid { grid-template-columns: repeat(2, 1fr); } }
+    .mode-card {
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 16px 18px;
+      border: 1px solid var(--rule);
+    }
+    .mode-card .tag {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .mode-card .t {
+      display: block;
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      margin-bottom: 6px; letter-spacing: -0.005em;
+    }
+    .mode-card .desc {
+      font-size: 14px; line-height: 1.5; color: var(--fg-mute);
+    }
+
+    /* Table */
+    .table-wrap { margin: 1.5em 0; }
+    .table-label {
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 10px;
+    }
+    .table-label .id { color: var(--fg); margin-right: 12px; }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 12px 8px 0; text-align: left;
+      border-bottom: 1px solid var(--rule); color: var(--fg);
+    }
+    th {
+      font-weight: 600; color: var(--fg-mute);
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--fg-mute);
+    }
+    td.num { text-align: right; white-space: nowrap; }
+    td.pos { color: var(--fg); }
+    td.neg { color: var(--fg-faint); }
+    tr:last-child td { border-bottom: none; }
+    tr.highlight td { background: var(--hi); }
+    tr.totals td { border-top: 1px solid var(--fg-mute); }
+
+    /* Figure / chart */
+    figure.chart, figure { margin: 1.6em 0; }
+    figure svg, figure.chart svg {
+      display: block; width: 100%; height: auto;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+    }
+    figcaption {
+      font-size: 13px; color: var(--fg-mute);
+      line-height: 1.5; margin-top: 10px;
+    }
+    figcaption strong { color: var(--fg); font-weight: 500; }
+    @media (min-width: 960px) {
+      article > figure.chart, .body-main > figure.chart {
+        width: min(1100px, calc(100vw - 3rem));
+        max-width: none;
+        margin-left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+
+    /* Neg list */
+    .neg-list {
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+    }
+    .neg-list-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin: 14px 0 6px;
+    }
+    .neg-list ul { list-style: none; padding: 0; margin: 0; }
+    .neg-list li {
+      padding: 14px 0; border-bottom: 1px solid var(--rule);
+      font-size: 15px; line-height: 1.6; color: var(--fg-mute);
+      margin-bottom: 0;
+    }
+    .neg-list li:last-child { border-bottom: 0; }
+    .neg-list li strong { color: var(--fg); font-weight: 600; }
+
+    /* Break */
+    .break {
+      display: flex; align-items: center; justify-content: center;
+      margin: 3rem 0 2.5rem;
+      color: var(--fg-faint);
+      font-size: 11px; letter-spacing: 0.6em;
+    }
+
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.8em 0; }
+    .footer { font-size: 12.5px; color: var(--fg-faint); }
+
+    /* Reproducibility panel */
+    table.repro { margin: 1em 0 1.5em; }
+    table.repro th {
+      width: 7.5em; vertical-align: top; text-transform: none; letter-spacing: 0;
+      font-size: 13px; border-bottom: 1px solid var(--rule);
+    }
+    table.repro td { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    table.repro tr:last-child th { border-bottom: none; }
+
+    @media (max-width: 480px) {
+      .site-header { padding: 22px 20px 0; }
+      article { padding: 16px 20px 56px; }
+      h1 { font-size: 28px; }
+      .subtitle { font-size: 16px; }
+      .stat-row { grid-template-columns: 1fr; }
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+    <!-- PANES:HEAD:START -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" />
+  <link rel="preload" href="assets/fonts/readout.woff" as="font" type="font/woff" crossorigin />
+  <link rel="stylesheet" href="panes.css?v=19bf0b83" />
+  <script src="ascii.js?v=6f1f421a" defer></script>
+  <!-- PANES:HEAD:END -->
+</head>
+<body class="pn-body panes-post">
+  <!-- PANES:BAR:START -->
+  <div class="split split--inner">
+    <aside class="side">
+      <div class="side__pin">
+        <figure class="side__art">
+          <pre data-landscape data-rows="22" aria-hidden="true">                                             
+                                             
+                                             
+                                             
+                       ==                    
+                    -======                  
+                 :----=======                
+          ::::::::::----=======              
+   :::::----:::::,,,:::--=================   
+    :::-----:::::,..,,:--==================  
+     :::::::::::::,...,:-===-============    
+       ::::::::::::::,,<b>@</b><b>@</b>------========      
+         ,,,,,,,:::--======----------        
+           ,,,..,,::-======-------           
+             ,,...,:-====------              
+              :::,,,::::---                  
+                 ::::::                      
+                                             
+                                             
+                                             
+                                             
+                                             </pre>
+        </figure>
+        <p class="side__name"><a href="/">Stephen<br> Casella<span class="accent">_</span></a></p>
+        <p class="side__bio">I study frozen language models: reading rules and cross-model structures out of their geometry, and adding fixed-size working memory without changing base weights.</p>
+        <nav class="side__nav" aria-label="Site">
+          <a href="research.html" aria-current="true">research</a>
+          <a href="projects.html">software</a>
+          <a href="/#contact">contact</a>
+        </nav>
+      </div>
+      <div class="side__links">
+        <a class="side__grid" href="blog_diversity.html" title="Pick a random integer between 1 and 100 — Qwen3-30B-A3B-Instruct put &gt;95% of its probability among the 100 candidate integers on 4, 42, and 47." aria-label="Pick a random integer between 1 and 100. Qwen3-30B-A3B-Instruct put more than 95% of its probability among the 100 candidate integers on three numbers: 4, 42, and 47. Read the write-up."><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></a>
+        <a href="https://github.com/scasella" rel="me">github.com/scasella</a>
+        <a href="https://huggingface.co/scasella91" rel="me">huggingface.co/scasella91</a>
+        <a href="https://www.linkedin.com/in/stevecasella/" rel="me">linkedin</a>
+      </div>
+    </aside>
+    <div class="split__main">
+      <p class="pn-status">
+        <a href="/">casella.dev</a>
+        <a href="/#flagships">flagships</a>
+        <a href="research.html">write-ups</a>
+        <a href="/#models">adapters</a>
+        <a href="projects.html">repos</a>
+        <a href="/#flagships">latest 2026-12-04</a>
+      </p>
+  <!-- PANES:BAR:END -->
+  <main class="post-main">
+  <article class="post">
+
+<h1>Finding 25 bugs in free-threaded CPython with agents and formal specs</h1>
+<!-- PANES:META:START -->
+    <p class="post-byline">[ <time datetime="2026-09-25">2026-09-25</time> · updated <time datetime="2026-10-23">2026-10-23</time> ] // CPython (no-GIL) · agent: Claude Opus 5.5 · TLA+ · Lean 4 // 10 MIN READ</p>
+  <!-- PANES:META:END -->
+        <p class="subtitle">I pointed Claude Opus 5.5 agents at CPython's new free-threaded (no-GIL) build—and paired them with TLA+ and Lean 4. The hunt turned up 25 reproducible concurrency bugs (18 with no earlier tracker report found), a separate 92-finding call-site sweep, and five public upstream reports, with two fixes already merged into CPython <code>main</code> and one shipped in Python 3.15.1.</p>
+
+        <div class="paper-links">
+          <a href="https://github.com/python/cpython/pull/158686" class="btn-pill">Merged: gh-158197 (in 3.15.1)</a>
+          <a href="https://github.com/python/cpython/pull/160114" class="btn-pill">Merged: gh-158198 (in main)</a>
+          <a href="#hunt" class="btn-pill">All 5 upstream issues &amp; PRs</a>
+        </div>
+
+        <div class="tldr">
+          <span class="tldr-label">TL;DR</span>
+          <p>Free-threaded CPython replaces the Global Interpreter Lock with per-object critical sections, stop-the-world pauses, and lock-free reads—a rich surface for subtle concurrency bugs. Requiring every finding to reproduce on an unmodified build, my agent hunt confirmed 25 bugs (16 worth filing now), and a follow-up sweep across 1,805 call sites confirmed 92 more (about half also hitting the regular GIL build). Of the five issues I filed upstream, CPython maintainers have merged fixes for two (<a href="https://github.com/python/cpython/issues/158197">gh-158197</a> and <a href="https://github.com/python/cpython/issues/158198">gh-158198</a>) and three have open fix PRs.</p>
+          <p>Midway through, I had agents write a 698-line TLA+ spec of the locking protocol before looking for bugs. It rediscovered 5 of 6 held-out bugs, predicted a real stop-the-world deadlock (5/5 hangs on an instrumented build), and turned up <code>gh-158198</code>. Agents proved the spec's safety invariant independently in both TLAPS (4,430 obligations) and Lean 4 (~5,000 lines, zero <code>sorry</code>), and replaying 36.1 million real trace events pinned down the exact five places where shipping CPython departs from that clean model.</p>
+        </div>
+
+        <div class="stat-row">
+          <div class="stat">
+            <span class="k">Bugs confirmed</span>
+            <div class="v">25</div>
+            <div class="s">18 with no earlier tracker report found</div>
+          </div>
+          <div class="stat">
+            <span class="k">Upstream merges</span>
+            <div class="v">2 of 5</div>
+            <div class="s">gh-158197 in 3.15.1; gh-158198 in main</div>
+          </div>
+          <div class="stat">
+            <span class="k">Call-site sweep</span>
+            <div class="v">92</div>
+            <div class="s">Confirmed separately; 47 also hit the GIL build</div>
+          </div>
+          <div class="stat">
+            <span class="k">Trace replay</span>
+            <div class="v">36.1M</div>
+            <div class="s">Real events mapping 5 model-vs-code gaps</div>
+          </div>
+        </div>
+
+        <h2 id="why-no-gil">Why free-threaded CPython is a great testbed</h2>
+        <p>PEP 703 made CPython's Global Interpreter Lock optional, and Python 3.14 is the first release where the free-threaded build is officially supported. Ripping out the GIL meant inventing new synchronization machinery across a huge, decades-old C codebase: per-object locks called <em>critical sections</em> that silently suspend when a thread blocks, <em>stop-the-world</em> pauses that park every other interpreter thread, and lock-free reads on dicts and lists.</p>
+        <p>Concurrency bugs love the seams where two of those mechanisms collide—or where older C code still assumes nothing else can run concurrently. I wanted to find out whether AI agents, armed with real CPython builds and formal tools like TLA+ and Lean 4, could actually uncover serious bugs in mature, heavily reviewed systems code.</p>
+        <p>I pointed Claude Opus 5.5 agents (driven via Claude Code) at free-threaded debug builds of CPython <code>main</code> (<code>6757482</code>), <code>3.15.0rc2+</code> (<code>2dafe2a</code>), and <code>3.14</code> (<code>1d8c9f8</code>) on macOS arm64, alongside release, ThreadSanitizer, and standard 3.14 GIL builds for comparison. To keep the signal high, I enforced one hard rule: a bug only counted if an actual trigger misbehaved on an unmodified stock build. Code readings or model traces by themselves never counted. Every candidate went to separate checking agents—one wrote an independent repro from the description, one tried to refute the finding, and one searched the CPython tracker for prior reports. GitHub stayed read-only during the hunt; I reviewed what came out and filed the upstream reports myself.</p>
+
+        <h2 id="hunt">25 confirmed bugs—and 2 fixes already merged</h2>
+        <p>The hunt ran in three rounds (221 agents, ~22M tokens, ~13 hours). Each round assigned an agent per subsystem, passed candidates through reproduction, refutation, patching, and review stages, and finished with a critic mapping out gaps for the next pass.</p>
+        <p>By the end, the harness had confirmed <strong>25 reproducible bugs</strong> (16 high enough priority to file now, 9 lower priority): whole-interpreter deadlocks, heap corruption, NULL dereferences in lock-free iteration, and use-after-frees. Most affect 3.14 alongside 3.15 and <code>main</code>, 8 also hit the regular GIL build, and most trigger from plain public Python APIs. A systematic tracker search found no earlier report for <strong>18 of the 25</strong> (3 with no related report at all, 15 touching components with unrelated prior work; 6 others partly overlap earlier issues, and 1 was previously described upstream but remains unfixed).</p>
+        <p>On September 25–26, 2026, I filed five public reports upstream—four clean packets from this hunt plus one from the formal-spec pilot below—each with a minimal repro and a proposed patch. As of October 23, 2026, two have merged fixes and all three remaining reports have open fix PRs:</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 01</span>Five public upstream reports (status as of October 23, 2026)</div>
+          <table>
+            <thead>
+              <tr><th>Issue</th><th>Bug</th><th>Upstream PR</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+              <tr class="highlight"><td><a href="https://github.com/python/cpython/issues/158197">gh-158197</a></td><td>NULL dereference iterating an instance dict during concurrent deletion</td><td><a href="https://github.com/python/cpython/pull/158686">#158686</a> (nascheme, refining my patch) &amp; 3.15 backport <a href="https://github.com/python/cpython/pull/159953">#159953</a></td><td><strong>Merged</strong> into <code>main</code> (Oct 20) &amp; 3.15 (Oct 21); shipped in <a href="https://github.com/python/cpython/blob/v3.15.1/Misc/NEWS.d/3.15.1.rst">Python 3.15.1</a></td></tr>
+              <tr class="highlight"><td><a href="https://github.com/python/cpython/issues/158198">gh-158198</a></td><td>Dict resize writes into a freed instance's inline values (use-after-free, found via spec pilot)</td><td><a href="https://github.com/python/cpython/pull/160114">#160114</a> (DinoV's own fix)</td><td><strong>Merged</strong> into <code>main</code> (Oct 22); issue still open</td></tr>
+              <tr><td><a href="https://github.com/python/cpython/issues/158194">gh-158194</a></td><td><code>PyType_Freeze()</code> deadlocks with concurrent class updates</td><td><a href="https://github.com/python/cpython/pull/158674">#158674</a> (nascheme)</td><td>Open fix PR</td></tr>
+              <tr><td><a href="https://github.com/python/cpython/issues/158195">gh-158195</a></td><td>Stop-the-world pause under the type lock deadlocks</td><td><a href="https://github.com/python/cpython/pull/159972">#159972</a> (nascheme, replacing <a href="https://github.com/python/cpython/pull/158678">#158678</a>)</td><td>Open fix PR</td></tr>
+              <tr><td><a href="https://github.com/python/cpython/issues/158196">gh-158196</a></td><td><code>FileIO</code> close or truncate triggers a heap double free</td><td><a href="https://github.com/python/cpython/pull/159153">#159153</a> (BHUVANSH855)</td><td>Open fix PR</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>Those two merges are the cleanest external validation you can ask for. Both were reviewed and finished by core CPython developers (<code>methane</code>, <code>DinoV</code>, <code>mpage</code>, and <code>nascheme</code>)—not blindly merged agent diffs. On <code>gh-158198</code>, my proposed patch took the dict's lock during object teardown; DinoV came up with a cleaner lock-free fix that clears the dict's pointer to inline values only after moving them out and reads it with acquire ordering during object clearing. The other 21 hunt bugs are withheld by function name and repro until their remaining filing packets (8 of 19 still need cleanup, including Windows/3.14 linking fixes) are ready to report.</p>
+
+        <h2 id="spec">Letting a TLA+ spec lead the hunt</h2>
+        <p>Midway through the project, I flipped the workflow around: instead of reading C code first, I had agents formalize CPython's locking protocol in TLA+ before hunting. The resulting <strong>698-line spec</strong> describes how critical sections, lock pinning (keeping a lock held across a wait), and stop-the-world pauses interact—spelling out 13 protocol contracts and 12 rules for callers. Putting that spec to work paid off immediately:</p>
+        <ul>
+          <li><strong>5 of 6 blind recall.</strong> Tested against six bugs from the hunt that the spec agents had never seen, the model-guided review rediscovered five of them.</li>
+          <li><strong>A real deadlock predicted on paper.</strong> Under CPython's documented locking rules, the model checker found a 13-state stop-the-world deadlock trace. When agents wired up an instrumented build to hit that path, it hung <strong>5 out of 5 times</strong>—a new entry point into a known deadlock family.</li>
+          <li><strong>Naming the root cause.</strong> Formalizing the protocol forced the spec to state an undocumented assumption that deadlock freedom depends on. Checking the C code and runtime traces showed shipping CPython violates it, explaining why that entire deadlock family exists.</li>
+          <li><strong>Three more bugs, including a merged fix.</strong> Auditing call sites against the spec's caller rules uncovered three additional bugs (counted separately from the 25). The headline was <a href="https://github.com/python/cpython/issues/158198">gh-158198</a>—a use-after-free that aborted debug builds 5/5 times on <code>main</code>, 3.15, and 3.14 (and lit up ThreadSanitizer), now fixed on <code>main</code>. The other two were a free-threaded hang and a GIL-build bug.</li>
+        </ul>
+
+        <h2 id="sweep">Turning five spec rules into a 92-finding sweep</h2>
+        <p>While checking code against the spec, auditing agents distilled five sharp rules for CPython internals—for instance, <em>"don't use a borrowed pointer after anything that can run Python"</em> and <em>"don't act on an unlocked read."</em> Those rules came from recurring gaps the agents spotted while comparing C code to the protocol, so I turned them loose in a wide call-site sweep.</p>
+        <p>Agents scanned <strong>1,805 call sites across 114 files</strong>, narrowing 252 raw candidates into 101 findings and running every single one through the same independent repro, refutation, and tracker-search pipeline. Exactly <strong>92 findings confirmed</strong> (8 were duplicates, 1 was refuted):</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 02</span>92 confirmed findings from the call-site sweep (separate from the 25 hunt bugs)</div>
+          <table>
+            <thead>
+              <tr><th>Failure class</th><th class="num">Count</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Crash, use-after-free, or heap corruption</td><td class="num">56</td></tr>
+              <tr><td>Hang or deadlock</td><td class="num">16</td></tr>
+              <tr><td>Wrong result or leak</td><td class="num">9</td></tr>
+              <tr><td>Assertion failure</td><td class="num">7</td></tr>
+              <tr><td>Race visible only to ThreadSanitizer</td><td class="num">4</td></tr>
+              <tr class="totals"><td>Also hits GIL build / free-threaded only / not determined</td><td class="num">47 / 24 / 21</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>Half of the sweep turned out to be general CPython bugs that also affect the regular GIL build (and 11 require two threads mutating the same object, a class upstream has sometimes closed as "not planned"). To see whether the five rules actually added leverage over an unguided search, I re-ran 8 of those areas with a plain "find free-threading bugs" prompt (80 agents, 5.5M tokens) while hiding all prior notes. The plain prompt found 11 of the 16 rule-found bugs plus about 9 other candidates—more raw breadth—but missed <strong>5 subtle re-entrancy chains</strong> that only the five rules caught. The takeaway is practical: run an open-ended audit for breadth, then sweep with spec-derived rules as a targeted checklist for re-entrancy bugs.</p>
+
+        <h2 id="proofs">Proving the protocol twice—and replaying 36.1M real events</h2>
+        <p>Bounded model checking only explores small thread counts, so I pushed for full unbounded proofs—valid for any number of threads and any critical-section nesting depth. The locking spec's 24-part inductive invariant implies 11 safety properties (such as "no lock is leaked"). Agents proved it twice from scratch:</p>
+        <ul>
+          <li><strong>TLAPS</strong> (strict mode, lead agent plus five helpers): <strong>4,430 of 4,430</strong> proof obligations discharged—and <strong>4,455 of 4,455</strong> for a generalized variant with an arbitrary number of locks.</li>
+          <li><strong>Lean 4</strong> (4.34 without Mathlib, one agent working independently without reading the TLAPS proof): a fresh <strong>~5,000-line</strong> encoding using only Lean's three standard axioms, with zero <code>sorry</code> and zero <code>native_decide</code>.</li>
+        </ul>
+        <p>Because agents can occasionally produce vacuous proofs, separate checking agents ran adversarial sanity checks: 8 of 8 planted cheats (hidden <code>sorry</code> or extra axioms) were rejected, Lean's kernel replayed all 24 modules cleanly, 15 of 16 frozen theorem statements matched byte-for-byte, and mutating the spec with 63 real defects broke the proofs in 109 of 109 runs across TLAPS and Lean. Cross-checking the two independent encodings found identical state counts across 10 configurations and zero disagreements over 37 predicates across 21,487 states.</p>
+        <p>A machine-checked proof is only as honest as its model, so the final step was grounding the model against actual running CPython. First, an audit noticed a subtle omission—a thread woken from a wait re-attaches before retrying its lock—which breaks the original invariant in four steps (though all 11 safety properties still held up to 23.5 million states with three threads). Then a trace checker replayed <strong>36,064,311 events</strong> from <strong>44 recorded logs</strong> of an instrumented CPython build, evaluating the invariant on every reconstructed state.</p>
+        <p>That replay paid off with surgical precision. It confirmed the wake-up violation at every stop-the-world wake-up (ordinary lock waits stayed clean) and exposed four more exact places where shipping CPython departs from the clean locking model:</p>
+        <ul>
+          <li>a thread woken from a wait re-attaches before retrying its lock;</li>
+          <li>a critical section taken on the fast path inside a stop-the-world pause;</li>
+          <li>critical sections entered inside global pauses (whole-process pauses outside standard stop-the-world);</li>
+          <li>brief, uncontended raw holds of the type lock taken directly without a critical section;</li>
+          <li>the world restarted before the pause's own lock is released.</li>
+        </ul>
+        <p>On ordinary states (outside global pauses, forked children, finalization, and raw type-lock holds), all 10 evaluable safety properties held; the only property violated anywhere was "no leaked lock" on those raw type-lock holds. All five gaps have proposed spec updates that pass bounded model checking, ready to be folded into a unified re-proof.</p>
+
+        <h2 id="limits">What this does—and doesn't—prove</h2>
+        <p>The clearest win here is pragmatic: LLM agents paired with a strict "must reproduce on stock builds" harness can find real, subtle concurrency bugs in CPython—including fixes already shipping in Python 3.15.1—and combining them with formal specs turns up both root causes and re-entrancy bugs that plain code reading misses.</p>
+        <p>A few boundaries are worth keeping sharp. First, the TLAPS and Lean 4 proofs verify the <strong>locking model</strong> under sequential consistency, not CPython's C source code directly (so they cannot catch arm64 weak-memory ordering bugs, and one auxiliary theorem—whether a reduced core of the invariant is inductive on its own without its three helper parts—went unproved, though it is not needed for safety). Second, the trace replays covered 44 of 72 logs across 16 of 38 workloads without data writes, so more model gaps could still surface. Third, the 21 remaining hunt bugs, 2 other spec-pilot bugs, and 92 sweep findings have not yet been filed or reviewed by CPython maintainers, and everything ran on a single macOS arm64 machine (Linux, Windows, and 3.13 remain untested). Next up: finishing the remaining filing packets, folding the five model gaps into a single re-proved spec, and repeating the hunt on Linux.</p>
+
+        <h2 id="reproducibility">Reproducibility</h2>
+        <table class="repro">
+          <tbody>
+            <tr><th scope="row">Agents</th><td>Claude Opus 5.5 via Claude Code. Hunt: 221 agents (~22M tokens, ~13 h); call-site sweep: 343 agents + 175 re-checkers; 8-area control: 80 agents (5.5M tokens).</td></tr>
+            <tr><th scope="row">Targets</th><td>Free-threaded CPython <code>main</code> (<code>6757482</code>), <code>3.15</code> (<code>2dafe2a</code>), and <code>3.14</code> (<code>1d8c9f8</code>) on macOS arm64, plus release, TSan, and 3.14 GIL builds.</td></tr>
+            <tr><th scope="row">Formal tools</th><td>TLA+ tools 1.7.4, TLAPS 1.6.0-pre (strict), Lean 4.34 (no Mathlib). Trace replay: 44 of 72 logs, 36,064,311 events.</td></tr>
+            <tr><th scope="row">Public reports</th><td><a href="https://github.com/python/cpython/issues/158194">gh-158194</a>, <a href="https://github.com/python/cpython/issues/158195">gh-158195</a>, <a href="https://github.com/python/cpython/issues/158196">gh-158196</a> (open PRs); <a href="https://github.com/python/cpython/issues/158197">gh-158197</a> (merged, in 3.15.1); <a href="https://github.com/python/cpython/issues/158198">gh-158198</a> (merged into <code>main</code>).</td></tr>
+            <tr><th scope="row">Artifacts</th><td>Repros and patches for the five filed issues are public on GitHub. Unfiled bugs, specs, proofs, replay logs, and harness scripts are not published yet.</td></tr>
+          </tbody>
+        </table>
+
+
+            <!-- PANES:NEXT:START -->
+    <nav class="post-next" aria-label="More research">
+      <a href="blog_proof_optimizer.html"><span>next →</span><span>Letting an agent optimize Dafny code under frozen specs</span></a>
+      <a class="post-next__all" href="research.html">← all research</a>
+    </nav>
+  <!-- PANES:NEXT:END -->
+  </article>
+  </main>
+  <!-- PANES:FOOT:START -->
+    <footer class="pn-foot">
+      <p>Personal projects. Not affiliated with or endorsed by my employer. No employer data, infrastructure, or confidential information used.</p>
+    </footer>
+    </div>
+  </div>
+  <!-- PANES:FOOT:END -->
+</body>
+</html>

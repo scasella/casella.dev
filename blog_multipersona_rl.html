@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Doubling competition-math accuracy by training on the goldilocks slice | Stephen Casella</title>
+  <meta name="description" content="Focusing a single 100-step GRPO run on the 354 competition math problems my panel-of-experts adapter solved some—but not all—of the time more than doubled its held-out accuracy from 14% to 29%." />
+  <meta name="author" content="Stephen Casella" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#17160c" />
+  <link rel="canonical" href="https://casella.dev/blog_multipersona_rl.html" />
+  <meta property="og:site_name" content="Stephen Casella" />
+  <meta property="og:title" content="Doubling competition-math accuracy by training on the goldilocks slice" />
+  <meta property="og:description" content="Focusing 100 steps of GRPO on the 354 competition math problems my panel-of-experts adapter solved on some—but not all—of 8 attempts more than doubled held-out accuracy on 100 problems, from 14% to 29%." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://casella.dev/blog_multipersona_rl.html" />
+  <meta property="og:image" content="https://casella.dev/assets/og/blog_multipersona_rl.png" />
+  <meta property="og:image:secure_url" content="https://casella.dev/assets/og/blog_multipersona_rl.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Share card for the write-up: Doubling competition-math accuracy by training on the goldilocks slice." />
+  <meta property="article:author" content="Stephen Casella" />
+  <meta property="article:published_time" content="2026-04-25" />
+  <meta property="article:modified_time" content="2026-10-23" />
+  <meta property="article:tag" content="multi-persona reasoning" />
+  <meta property="article:tag" content="RLVR" />
+  <meta property="article:tag" content="Qwen3" />
+  <meta property="article:tag" content="GRPO" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Doubling competition-math accuracy by training on the goldilocks slice" />
+  <meta name="twitter:description" content="Focusing 100 steps of GRPO on the 354 competition math problems my panel-of-experts adapter solved on some—but not all—of 8 attempts more than doubled held-out accuracy on 100 problems, from 14% to 29%." />
+  <meta name="twitter:image" content="https://casella.dev/assets/og/blog_multipersona_rl.png" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-2RSWDWW67D"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-2RSWDWW67D');
+  </script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "BlogPosting",
+      "headline": "Doubling competition-math accuracy by training on the goldilocks slice",
+      "description": "Focusing a single 100-step GRPO run on the 354 competition math problems my panel-of-experts Qwen3-30B-A3B-Base adapter solved some—but not all—of the time more than doubled its held-out accuracy on 100 problems, from 14% to 29%.",
+      "url": "https://casella.dev/blog_multipersona_rl.html",
+      "mainEntityOfPage": "https://casella.dev/blog_multipersona_rl.html",
+      "image": "https://casella.dev/assets/og/blog_multipersona_rl.png",
+      "datePublished": "2026-04-25",
+      "dateModified": "2026-10-23",
+      "author": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/",
+        "sameAs": [
+          "https://github.com/scasella",
+          "https://www.linkedin.com/in/stevecasella/"
+        ]
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "keywords": [
+        "multi-persona reasoning",
+        "panel of experts",
+        "RLVR",
+        "Qwen3-30B-A3B",
+        "GRPO",
+        "olympiad math",
+        "variance band"
+      ],
+      "codeRepository": "https://github.com/scasella/multi-model"
+    }
+  </script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:           #fafaf8;
+      --paper:        #ffffff;
+      --fg:           #222;
+      --fg-mute:      #555;
+      --fg-faint:     #8a8a85;
+      --rule:         #e2e2dd;
+      --hi:           #f3f2ec;
+      --link:         #1a5fb4;
+      --link-visited: #5a3aa3;
+      --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 16.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(0,0,0,0.08); color: inherit; }
+
+    .site-header {
+      max-width: 720px; margin: 0 auto; padding: 28px 24px 0;
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 13px; color: var(--fg-mute);
+    }
+    .site-header a {
+      color: var(--fg-mute); text-decoration: none;
+      border-bottom: 1px dotted var(--fg-faint); padding-bottom: 1px;
+    }
+    .site-header a:hover { color: var(--fg); border-bottom-color: var(--fg); }
+
+    article {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 24px 64px;
+    }
+    .meta, .date {
+      color: var(--fg-faint); font-size: 13px;
+      margin-bottom: 8px; text-transform: none; letter-spacing: 0;
+    }
+
+    h1 {
+      font-size: 32px; line-height: 1.22; font-weight: 600;
+      margin: 0 0 10px; letter-spacing: -0.01em; color: #111;
+    }
+    .subtitle {
+      color: var(--fg-mute); font-size: 17px; font-weight: 400;
+      line-height: 1.5; margin: 0 0 24px;
+    }
+    h2 {
+      font-size: 22px; font-weight: 600; line-height: 1.3;
+      margin: 1.9em 0 0.5em; letter-spacing: -0.005em; color: #111;
+    }
+    h3 { font-size: 17px; font-weight: 600; margin: 1.5em 0 0.35em; }
+
+    p { margin: 0 0 0.9em; }
+    ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+    li { margin-bottom: 0.35em; }
+    li::marker { color: var(--fg-faint); }
+
+    a { color: var(--link); text-decoration: underline; text-decoration-color: rgba(26,95,180,0.4); }
+    a:visited { color: var(--link-visited); }
+    a:hover { text-decoration-color: var(--link); }
+
+    code {
+      font-family: var(--font-mono); font-size: 0.85em;
+      background: var(--hi); padding: 1px 5px; border-radius: 3px;
+    }
+    pre {
+      background: var(--hi); padding: 14px 18px; border-radius: 8px;
+      overflow-x: auto; margin: 1em 0; font-size: 13px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+    strong { font-weight: 600; color: var(--fg); }
+    em { font-style: italic; }
+
+    blockquote {
+      margin: 1em 0; padding: 6px 0 6px 18px;
+      border-left: 3px solid var(--rule); color: var(--fg-mute);
+    }
+    blockquote p { font-size: 15.5px; margin: 0; }
+
+    /* Paper links / pill button */
+    .paper-links {
+      display: flex; align-items: center; gap: 0.75rem;
+      margin: 18px 0 8px; flex-wrap: wrap;
+    }
+    .paper-links .btn-pill {
+      font-size: 13px; line-height: 1; color: var(--fg);
+      text-decoration: none; background: var(--paper);
+      border: 1px solid var(--rule); border-radius: 999px;
+      padding: 0.55rem 0.95rem 0.65rem;
+      transition: background 200ms ease;
+    }
+    .paper-links .btn-pill:hover { background: var(--hi); }
+
+    /* TL;DR */
+    .tldr {
+      margin: 1.2em 0 1.6em;
+      padding: 14px 18px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      font-size: 15.5px;
+    }
+    .tldr-label, .tldr .label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .tldr p { font-size: 15.5px; line-height: 1.6; color: var(--fg); margin: 0; }
+    .tldr p + p { margin-top: 0.6em; }
+
+    /* Callout */
+    .callout {
+      margin: 1.5em 0; padding: 14px 18px;
+      background: var(--hi); border-radius: 6px;
+    }
+    .callout-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-mute); margin-bottom: 8px;
+    }
+    .callout p { font-size: 15px; line-height: 1.55; color: var(--fg); margin: 0; }
+
+    /* Stat row */
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0;
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+    @media (min-width: 600px) {
+      .stat-row { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stat {
+      padding: 16px 18px;
+      border-right: 1px solid var(--rule);
+    }
+    .stat:first-child { padding-left: 0; }
+    .stat:last-child { border-right: 0; }
+    @media (max-width: 599px) {
+      .stat:nth-child(2n) { border-right: 0; }
+      .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+    }
+    .stat .k {
+      display: block;
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .stat .v {
+      font-size: 22px; font-weight: 600; color: var(--fg);
+      line-height: 1.1; letter-spacing: -0.01em;
+    }
+    .stat .s {
+      font-size: 12px; color: var(--fg-faint);
+      margin-top: 6px; line-height: 1.4;
+    }
+
+    /* Mode grid */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin: 1.5em 0;
+    }
+    @media (min-width: 600px) { .mode-grid { grid-template-columns: repeat(2, 1fr); } }
+    .mode-card {
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 16px 18px;
+      border: 1px solid var(--rule);
+    }
+    .mode-card .tag {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .mode-card .t {
+      display: block;
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      margin-bottom: 6px; letter-spacing: -0.005em;
+    }
+    .mode-card .desc {
+      font-size: 14px; line-height: 1.5; color: var(--fg-mute);
+    }
+
+    /* Table */
+    .table-wrap { margin: 1.5em 0; }
+    .table-label {
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 10px;
+    }
+    .table-label .id { color: var(--fg); margin-right: 12px; }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 12px 8px 0; text-align: left;
+      border-bottom: 1px solid var(--rule); color: var(--fg);
+    }
+    th {
+      font-weight: 600; color: var(--fg-mute);
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--fg-mute);
+    }
+    td.num { text-align: right; white-space: nowrap; }
+    td.pos { color: var(--fg); }
+    td.neg { color: var(--fg-faint); }
+    tr:last-child td { border-bottom: none; }
+    tr.highlight td { background: var(--hi); }
+    tr.totals td { border-top: 1px solid var(--fg-mute); }
+
+    /* Figure / chart */
+    figure.chart, figure { margin: 1.6em 0; }
+    figure svg, figure.chart svg {
+      display: block; width: 100%; height: auto;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+    }
+    figcaption {
+      font-size: 13px; color: var(--fg-mute);
+      line-height: 1.5; margin-top: 10px;
+    }
+    figcaption strong { color: var(--fg); font-weight: 500; }
+    @media (min-width: 960px) {
+      article > figure.chart, .body-main > figure.chart {
+        width: min(1100px, calc(100vw - 3rem));
+        max-width: none;
+        margin-left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+
+    /* Neg list */
+    .neg-list {
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+    }
+    .neg-list-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin: 14px 0 6px;
+    }
+    .neg-list ul { list-style: none; padding: 0; margin: 0; }
+    .neg-list li {
+      padding: 14px 0; border-bottom: 1px solid var(--rule);
+      font-size: 15px; line-height: 1.6; color: var(--fg-mute);
+      margin-bottom: 0;
+    }
+    .neg-list li:last-child { border-bottom: 0; }
+    .neg-list li strong { color: var(--fg); font-weight: 600; }
+
+    /* Break */
+    .break {
+      display: flex; align-items: center; justify-content: center;
+      margin: 3rem 0 2.5rem;
+      color: var(--fg-faint);
+      font-size: 11px; letter-spacing: 0.6em;
+    }
+
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.8em 0; }
+    .footer { font-size: 12.5px; color: var(--fg-faint); }
+
+    /* Reproducibility panel */
+    table.repro { margin: 1em 0 1.5em; }
+    table.repro th {
+      width: 7.5em; vertical-align: top; text-transform: none; letter-spacing: 0;
+      font-size: 13px; border-bottom: 1px solid var(--rule);
+    }
+    table.repro td { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    table.repro tr:last-child th { border-bottom: none; }
+
+    @media (max-width: 480px) {
+      .site-header { padding: 22px 20px 0; }
+      article { padding: 16px 20px 56px; }
+      h1 { font-size: 28px; }
+      .subtitle { font-size: 16px; }
+      .stat-row { grid-template-columns: 1fr; }
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+  <!-- PANES:HEAD:START -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" />
+  <link rel="preload" href="assets/fonts/readout.woff" as="font" type="font/woff" crossorigin />
+  <link rel="stylesheet" href="panes.css?v=19bf0b83" />
+  <script src="ascii.js?v=6f1f421a" defer></script>
+  <!-- PANES:HEAD:END -->
+</head>
+<body class="pn-body panes-post">
+  <!-- PANES:BAR:START -->
+  <div class="split split--inner">
+    <aside class="side">
+      <div class="side__pin">
+        <figure class="side__art">
+          <pre data-landscape data-rows="22" aria-hidden="true">                                             
+                                             
+                                             
+                                             
+                       ==                    
+                    -======                  
+                 :----=======                
+          ::::::::::----=======              
+   :::::----:::::,,,:::--=================   
+    :::-----:::::,..,,:--==================  
+     :::::::::::::,...,:-===-============    
+       ::::::::::::::,,<b>@</b><b>@</b>------========      
+         ,,,,,,,:::--======----------        
+           ,,,..,,::-======-------           
+             ,,...,:-====------              
+              :::,,,::::---                  
+                 ::::::                      
+                                             
+                                             
+                                             
+                                             
+                                             </pre>
+        </figure>
+        <p class="side__name"><a href="/">Stephen<br> Casella<span class="accent">_</span></a></p>
+        <p class="side__bio">I study frozen language models: reading rules and cross-model structures out of their geometry, and adding fixed-size working memory without changing base weights.</p>
+        <nav class="side__nav" aria-label="Site">
+          <a href="research.html" aria-current="true">research</a>
+          <a href="projects.html">software</a>
+          <a href="/#contact">contact</a>
+        </nav>
+      </div>
+      <div class="side__links">
+        <a class="side__grid" href="blog_diversity.html" title="Pick a random integer between 1 and 100 — Qwen3-30B-A3B-Instruct put &gt;95% of its probability among the 100 candidate integers on 4, 42, and 47." aria-label="Pick a random integer between 1 and 100. Qwen3-30B-A3B-Instruct put more than 95% of its probability among the 100 candidate integers on three numbers: 4, 42, and 47. Read the write-up."><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></a>
+        <a href="https://github.com/scasella" rel="me">github.com/scasella</a>
+        <a href="https://huggingface.co/scasella91" rel="me">huggingface.co/scasella91</a>
+        <a href="https://www.linkedin.com/in/stevecasella/" rel="me">linkedin</a>
+      </div>
+    </aside>
+    <div class="split__main">
+      <p class="pn-status">
+        <a href="/">casella.dev</a>
+        <a href="/#flagships">flagships</a>
+        <a href="research.html">write-ups</a>
+        <a href="/#models">adapters</a>
+        <a href="projects.html">repos</a>
+        <a href="/#flagships">latest 2026-12-04</a>
+      </p>
+  <!-- PANES:BAR:END -->
+  <main class="post-main">
+  <article class="post">
+
+        <h1>Doubling competition-math accuracy by training on the goldilocks slice</h1>
+<!-- PANES:META:START -->
+    <p class="post-byline">[ <time datetime="2026-04-25">2026-04-25</time> · updated <time datetime="2026-10-23">2026-10-23</time> ] // Qwen3-30B-A3B // 5 MIN READ</p>
+  <!-- PANES:META:END -->
+        <p class="subtitle">Focusing a single 100-step GRPO run on the 354 competition math problems my panel-of-experts adapter solved on some—but not all—of 8 attempts more than doubled its held-out accuracy on 100 problems, from 14% to 29%.</p>
+
+        <div class="paper-links">
+          <a href="blog_multipersona.html" class="btn-pill">Main study</a>
+          <a href="https://github.com/scasella/multi-model" class="btn-pill">GitHub repo</a>
+        </div>
+
+        <div class="tldr">
+          <span class="tldr-label">In short</span>
+          <p><strong>Headline result.</strong> Starting from my post-GSM8K panel-of-experts adapter on <code>Qwen3-30B-A3B-Base</code>, I screened 877 competition math problems to isolate its "goldilocks" slice—the <strong>354 training problems</strong> it solved on 1 to 7 of 8 attempts. A single 100-step RL run on that slice more than doubled accuracy on 100 held-out problems, from <strong>14% to 29%</strong>, lifting every benchmark source (OlympiadBench, AMC, AIME, and HMMT).</p>
+          <p><strong>Why it moved so fast.</strong> The panel adapter's compact ~586-token traces made 16-sample GRPO rollouts cheap enough to run 100 steps cleanly—whereas Qwen's production thinking model averaged ~11,100 tokens per rollout (~19&times; longer) and burned through compute before finishing step 3.</p>
+        </div>
+
+        <h2 id="goldilocks">Why the goldilocks slice matters in GRPO</h2>
+
+        <p>
+          In group-relative reinforcement learning (GRPO), every sampled solution is scored against the other samples drawn for the same problem. If a model gets 8 out of 8 attempts right—or 0 out of 8 right—the correctness advantage cancels out completely, and that batch burns compute without teaching the policy much. The real gradient signal lives in the middle: problems the model can solve <em>some</em> of the time.
+        </p>
+        <p>
+          In my <a href="blog_multipersona.html">main panel-reasoning study</a>, I trained a rank-32 LoRA adapter on <code>Qwen3-30B-A3B-Base</code> to debate as a panel of experts. Here I started from the checkpoint right after its 128-step GSM8K stage and asked a concrete question: if I pull out the model's own goldilocks slice from a hard competition math pool and train on just those problems, how far can one compact RL run push it?
+        </p>
+        <p>
+          I assembled a pool of <strong>877 competition math problems</strong> across four sources: OlympiadBench's English text-only math competition set (674), AMC (83), AIME 2024 and 2025 (60), and HMMT February 2024 and 2025 (60). Sampling each problem 8 times at temperature 1.0 (8,192-token limit) partitioned the pool into three bands: <code>all_zero</code> (0/8), <code>variance_band</code> (1–7/8, the goldilocks slice), and <code>all_one</code> (8/8).
+        </p>
+
+        <h2 id="bands">Mapping where each model's learning signal lives</h2>
+
+        <p>
+          Running the same 8-attempt sweep on both the panel adapter and Qwen's production thinking model (<code>Qwen3-30B-A3B</code> with thinking enabled) showed immediately how model-specific the goldilocks slice is:
+        </p>
+
+        <div class="stat-row">
+          <div class="stat">
+            <span class="k">Panel mixed</span>
+            <div class="v">382</div>
+            <div class="s">43.6% of the 877-problem pool</div>
+          </div>
+          <div class="stat">
+            <span class="k">Thinking mixed</span>
+            <div class="v">209</div>
+            <div class="s">23.8% of the pool</div>
+          </div>
+          <div class="stat">
+            <span class="k">Mixed for both</span>
+            <div class="v">72</div>
+            <div class="s">19% of panel's, 34% of thinking's</div>
+          </div>
+          <div class="stat">
+            <span class="k">Panel mixed, thinking 8/8</span>
+            <div class="v">280</div>
+            <div class="s">Already solved 8/8 by thinking</div>
+          </div>
+        </div>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 01</span>Difficulty bands on the same 877 competition problems (rows: panel, columns: thinking)</div>
+          <table>
+            <thead>
+              <tr>
+                <th>panel \ thinking</th>
+                <th>all_zero</th>
+                <th>variance_band</th>
+                <th>all_one</th>
+                <th>row total</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>all_zero</td>
+                <td class="num">232</td>
+                <td class="num">137</td>
+                <td class="num">108</td>
+                <td class="num">477</td>
+              </tr>
+              <tr class="highlight">
+                <td>variance_band</td>
+                <td class="num">30</td>
+                <td class="num">72</td>
+                <td class="num">280</td>
+                <td class="num">382</td>
+              </tr>
+              <tr>
+                <td>all_one</td>
+                <td class="num">0</td>
+                <td class="num">0</td>
+                <td class="num">18</td>
+                <td class="num">18</td>
+              </tr>
+              <tr class="totals">
+                <td>column total</td>
+                <td class="num">262</td>
+                <td class="num">209</td>
+                <td class="num">406</td>
+                <td class="num">877</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          The two models sit on largely different frontiers: 280 of the panel's 382 mixed problems are ones the stronger thinking model already gets 8/8, while 137 of the thinking model's 209 mixed problems are 0/8 for the panel. Only 72 problems fall in both models' goldilocks bands at once—each model needs its own slice.
+        </p>
+
+        <h2 id="results">From 14% to 29% in one 100-step RL run</h2>
+
+        <p>
+          I held out <strong>100 problems</strong> (a random 25 from each of the four sources) and removed them from training, leaving <strong>354 mixed training problems</strong> for the panel adapter (and 180 for the thinking model). Then I ran 100 steps of GRPO on Tinker: LoRA rank 32, learning rate 5&times;10<sup>&minus;6</sup>, 8 problems per step (2 drawn from each source so every benchmark contributed equally), 16 samples per problem at temperature 1.0, and a 12,288-token cap, scoring the 100 held-out problems every 10 steps.
+        </p>
+
+            <figure class="chart">
+              <svg viewBox="0 0 960 460" role="img" aria-label="Panel held-out pass@1 vs RL step on the 100-problem stratified held-out">
+                <rect x="0" y="0" width="960" height="460" fill="#ffffff" />
+
+                <text x="480" y="30" text-anchor="middle" fill="#3B3B39"
+                      font-family="Inter, sans-serif" font-size="18" font-weight="400">
+                  Panel's held-out score over 100 training steps
+                </text>
+                <text x="480" y="54" text-anchor="middle" fill="#969592"
+                      font-family="Inter, Helvetica Neue, sans-serif" font-size="12">
+                  14% at the start, 29% at the last evaluation (step 90), drawing from the panel's 354 mixed-outcome problems
+                </text>
+
+                <line x1="350" y1="78" x2="382" y2="78" stroke="#5C8A95" stroke-width="2.5" />
+                <text x="388" y="82" fill="#3B3B39" font-family="Inter, sans-serif" font-size="12">held-out score (100 problems)</text>
+                <line x1="568" y1="78" x2="600" y2="78" stroke="#969592" stroke-width="1.5" stroke-dasharray="4 4" />
+                <text x="606" y="82" fill="#3B3B39" font-family="Inter, sans-serif" font-size="12">starting score</text>
+
+                <line x1="80" y1="380" x2="880" y2="380" stroke="#C8C7C2" stroke-width="1" />
+                <line x1="80" y1="303" x2="880" y2="303" stroke="#E4E3DE" stroke-width="1" />
+                <line x1="80" y1="226" x2="880" y2="226" stroke="#E4E3DE" stroke-width="1" />
+                <line x1="80" y1="149" x2="880" y2="149" stroke="#E4E3DE" stroke-width="1" />
+
+                <text x="72" y="384" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">0%</text>
+                <text x="72" y="307" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">10%</text>
+                <text x="72" y="230" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">20%</text>
+                <text x="72" y="153" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="11">30%</text>
+
+                <line x1="80" y1="272" x2="880" y2="272" stroke="#969592" stroke-width="1" stroke-dasharray="4 4" opacity="0.7" />
+
+                <polyline points="130,272 210,287.43 290,272 370,256.57 450,233.43 530,218 610,233.43 690,156.29 770,171.71 850,156.29"
+                          fill="none" stroke="#5C8A95" stroke-width="2.5"
+                          stroke-linecap="round" stroke-linejoin="round" />
+
+                <polygon points="130,272 210,287.43 290,272 370,256.57 450,233.43 530,218 610,233.43 690,156.29 770,171.71 850,156.29 850,380 130,380"
+                         fill="#5C8A95" opacity="0.08" />
+
+                <circle cx="130" cy="272"     r="4" fill="#5C8A95" />
+                <circle cx="210" cy="287.43"  r="4" fill="#5C8A95" />
+                <circle cx="290" cy="272"     r="4" fill="#5C8A95" />
+                <circle cx="370" cy="256.57"  r="4" fill="#5C8A95" />
+                <circle cx="450" cy="233.43"  r="4" fill="#5C8A95" />
+                <circle cx="530" cy="218"     r="4" fill="#5C8A95" />
+                <circle cx="610" cy="233.43"  r="4" fill="#5C8A95" />
+                <circle cx="690" cy="156.29"  r="5" fill="#3B3B39" />
+                <circle cx="770" cy="171.71"  r="4" fill="#5C8A95" />
+                <circle cx="850" cy="156.29"  r="5" fill="#3B3B39" />
+
+                <text x="130" y="266" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.140</text>
+                <text x="690" y="148" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.290</text>
+                <text x="850" y="148" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">.290</text>
+
+                <text x="876" y="268" text-anchor="end" fill="#969592" font-family="Inter, sans-serif" font-size="10">start = .140</text>
+
+                <text x="130" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">0</text>
+                <text x="210" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">10</text>
+                <text x="290" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">20</text>
+                <text x="370" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">30</text>
+                <text x="450" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">40</text>
+                <text x="530" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">50</text>
+                <text x="610" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">60</text>
+                <text x="690" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">70</text>
+                <text x="770" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">80</text>
+                <text x="850" y="402" text-anchor="middle" fill="#3B3B39" font-family="Inter, sans-serif" font-size="11">90</text>
+
+                <text x="480" y="426" text-anchor="middle" fill="#969592" font-family="Inter, sans-serif" font-size="11">RL step</text>
+
+                <text x="80" y="448" fill="#969592" font-family="Inter, sans-serif" font-size="11">
+                  One sample per held-out problem, evaluated every 10 steps. One problem is 1 point overall and 4 points within a source.
+                </text>
+              </svg>
+              <figcaption>
+                <strong>Figure 1.</strong> Held-out accuracy on 100 stratified competition math problems climbed from 14% at step 0 to 29% by step 70 and finished at 29% at step 90 (the last evaluation before step 99).
+              </figcaption>
+            </figure>
+
+        <p>
+          Held-out accuracy climbed cleanly over the run: after a small dip at step 10, it reached 21% by step 50, hit <strong>29%</strong> at step 70, read 27% at step 80, and finished at <strong>29%</strong> on the final step-90 check—more than double the 14% starting point. On the training batches themselves, accuracy jumped from 23% (steps 0–9) to 58% (steps 90–99), while mean per-token entropy fell from 0.591 to 0.158.
+        </p>
+        <p>
+          Every single benchmark source moved up, led by OlympiadBench (+24 points) and AMC (+20 points):
+        </p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 02</span>Held-out accuracy by benchmark source (25 problems each)</div>
+          <table>
+            <thead>
+              <tr>
+                <th>Source</th>
+                <th>Training problems</th>
+                <th>Draws per problem (100 steps)</th>
+                <th>Step 0</th>
+                <th>Step 90</th>
+                <th>Change</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr class="highlight">
+                <td>OlympiadBench</td>
+                <td class="num">311</td>
+                <td class="num">1 for 200, 0 for 111</td>
+                <td class="num">20%</td>
+                <td class="num">44%</td>
+                <td class="num">+24 points</td>
+              </tr>
+              <tr>
+                <td>AMC</td>
+                <td class="num">35</td>
+                <td class="num">5 or 6</td>
+                <td class="num">32%</td>
+                <td class="num">52%</td>
+                <td class="num">+20 points</td>
+              </tr>
+              <tr>
+                <td>AIME</td>
+                <td class="num">6</td>
+                <td class="num">33 or 34</td>
+                <td class="num">4%</td>
+                <td class="num">16%</td>
+                <td class="num">+12 points</td>
+              </tr>
+              <tr>
+                <td>HMMT</td>
+                <td class="num">2</td>
+                <td class="num">100</td>
+                <td class="num">0%</td>
+                <td class="num">4%</td>
+                <td class="num">+4 points</td>
+              </tr>
+              <tr class="totals">
+                <td>All (100 held-out problems)</td>
+                <td class="num">354</td>
+                <td class="num">800 draws in all</td>
+                <td class="num">14%</td>
+                <td class="num">29%</td>
+                <td class="num">+15 points</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>
+          That +24-point jump on OlympiadBench (+6 of 25 held-out problems) happened even though the round-robin sampler only touched 200 of the 311 OlympiadBench training problems once each (243 unique training problems drawn in total across the whole run). AIME also jumped from 4% to 16% (+3 problems) and AMC from 32% to 52% (+5 problems).
+        </p>
+
+        <h2 id="notes">Closing notes and caveats</h2>
+        <p>
+          A few practical caveats belong next to the +15-point jump: this is a single-seed RL run monitored every 10 steps with one sample per held-out problem, and I did not run a matched random-sample or full-pool curriculum arm to prove that goldilocks filtering beats unfiltered sampling at the same step budget.
+        </p>
+        <p>
+          I also started the matching RL run on Qwen's production thinking model (180 mixed problems, step-0 baseline 54%–61% on the 100 held-out problems) three times, but its ~11,100-token rollouts (~19&times; longer than the panel's 586 tokens) hit compute limits within the first three steps. The data splits, band-filtering scripts, and full method details are in the <a href="https://github.com/scasella/multi-model">GitHub repo</a> alongside the <a href="blog_multipersona.html">main panel-reasoning post</a>.
+        </p>
+
+        <h2 id="reproducibility">Reproducibility</h2>
+        <table class="repro">
+          <tbody>
+            <tr><th scope="row">Model</th><td><code>Qwen/Qwen3-30B-A3B-Base</code> + rank-32 LoRA after 128 GSM8K RL steps (starting checkpoint; the <a href="https://huggingface.co/scasella91/qwen3-30b-a3b-multipersona-debate-lora">released Hugging Face adapter</a> is the later post-MATH checkpoint from the <a href="blog_multipersona.html">main study</a>).</td></tr>
+            <tr><th scope="row">Training</th><td>100 GRPO steps via Tinker (<code>scripts/rl_panel_olympiad.py</code>, seed 20260424): rank-32 LoRA, lr <code>5e-6</code>, 8 problems/step (2 per source), 16 samples/problem, T=1.0, 12,288-token cap, <code>tag_coef=0.2</code>.</td></tr>
+            <tr><th scope="row">Data</th><td>877 competition math problems in <code>data/olympiad_pool/all.jsonl</code> &rarr; <code>panel_train.jsonl</code> (354), <code>thinking_train.jsonl</code> (180), and <code>heldout_eval.jsonl</code> (100, 25/source).</td></tr>
+            <tr><th scope="row">Artifacts</th><td>Band sweep (<a href="https://github.com/scasella/multi-model/tree/a1ebbfce8a24aa6c3d16be45e0e26c33e5038ea7/reports/variance_band"><code>variance_band/</code></a>), split matrix (<a href="https://github.com/scasella/multi-model/blob/a1ebbfce8a24aa6c3d16be45e0e26c33e5038ea7/data/olympiad_pool/split_summary.json"><code>split_summary.json</code></a>), and RL trajectory (<a href="https://github.com/scasella/multi-model/tree/a1ebbfce8a24aa6c3d16be45e0e26c33e5038ea7/reports/olympiad_panel_only"><code>olympiad_panel_only/</code></a>).</td></tr>
+            <tr><th scope="row">Code</th><td><a href="https://github.com/scasella/multi-model">scasella/multi-model</a> (pinned artifacts at <a href="https://github.com/scasella/multi-model/tree/a1ebbfce8a24aa6c3d16be45e0e26c33e5038ea7"><code>a1ebbfc</code></a>).</td></tr>
+          </tbody>
+        </table>
+
+
+            <!-- PANES:NEXT:START -->
+    <nav class="post-next" aria-label="More research">
+      <a href="blog_multipersona.html"><span>next →</span><span>Training a base model to debate as a panel of experts with RL</span></a>
+      <a class="post-next__all" href="research.html">← all research</a>
+    </nav>
+  <!-- PANES:NEXT:END -->
+  </article>
+  </main>
+  <!-- PANES:FOOT:START -->
+    <footer class="pn-foot">
+      <p>Personal projects. Not affiliated with or endorsed by my employer. No employer data, infrastructure, or confidential information used.</p>
+    </footer>
+    </div>
+  </div>
+  <!-- PANES:FOOT:END -->
+</body>
+</html>

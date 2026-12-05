@@ -1,0 +1,890 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Tracing a 12-head lookup circuit across two sizes of Qwen3 | Stephen Casella</title>
+  <meta name="description" content="I traced in-context key–value lookup in Qwen3-0.6B to a three-stage, 12-head circuit—identify, relay, copy—then carried the six identifying head coordinates zero-shot into Qwen3-1.7B, steering answer preference in the predicted direction on 92.2%–100% of held-out prompts." />
+  <meta name="author" content="Stephen Casella" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#17160c" />
+  <link rel="canonical" href="https://casella.dev/blog_qwen_lookup.html" />
+  <meta property="og:site_name" content="Stephen Casella" />
+  <meta property="og:title" content="Tracing a 12-head lookup circuit across two sizes of Qwen3" />
+  <meta property="og:description" content="A three-stage, 12-head lookup circuit found in Qwen3-0.6B transfers across scale: 5 of 6 downstream heads were rediscovered at the same coordinates in Qwen3-1.7B, and carrying the 6 upstream heads zero-shot steered answer preference on 92.2%–100% of held-out prompts." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://casella.dev/blog_qwen_lookup.html" />
+  <meta property="og:image" content="https://casella.dev/assets/og/blog_qwen_lookup.png" />
+  <meta property="og:image:secure_url" content="https://casella.dev/assets/og/blog_qwen_lookup.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Share card for the write-up: Agents traced a lookup pathway in Qwen3." />
+  <meta property="article:author" content="Stephen Casella" />
+  <meta property="article:published_time" content="2026-10-23" />
+  <meta property="article:modified_time" content="2026-10-25" />
+  <meta property="article:tag" content="AI agents" />
+  <meta property="article:tag" content="mechanistic interpretability" />
+  <meta property="article:tag" content="activation patching" />
+  <meta property="article:tag" content="attention heads" />
+  <meta property="article:tag" content="Qwen3" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Tracing a 12-head lookup circuit across two sizes of Qwen3" />
+  <meta name="twitter:description" content="A three-stage, 12-head lookup circuit found in Qwen3-0.6B transfers across scale: 5 of 6 downstream heads were rediscovered at the same coordinates in Qwen3-1.7B, and carrying the 6 upstream heads zero-shot steered answer preference on 92.2%–100% of held-out prompts." />
+  <meta name="twitter:image" content="https://casella.dev/assets/og/blog_qwen_lookup.png" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-2RSWDWW67D"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-2RSWDWW67D');
+  </script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "BlogPosting",
+      "headline": "Tracing a 12-head lookup circuit across two sizes of Qwen3",
+      "description": "I traced in-context key–value lookup in Qwen3-0.6B to a three-stage, 12-head circuit—identify, relay, copy—then carried the six identifying head coordinates zero-shot into Qwen3-1.7B, steering answer preference in the predicted direction on 92.2%–100% of held-out prompts.",
+      "url": "https://casella.dev/blog_qwen_lookup.html",
+      "mainEntityOfPage": "https://casella.dev/blog_qwen_lookup.html",
+      "image": "https://casella.dev/assets/og/blog_qwen_lookup.png",
+      "datePublished": "2026-10-23",
+      "dateModified": "2026-10-25",
+      "author": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/",
+        "sameAs": [
+          "https://github.com/scasella",
+          "https://www.linkedin.com/in/stevecasella/"
+        ]
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "keywords": [
+        "mechanistic interpretability",
+        "activation patching",
+        "attention heads",
+        "in-context retrieval",
+        "Qwen3-0.6B",
+        "Qwen3-1.7B",
+        "AI agents",
+        "gpt-6-luna"
+      ],
+      "codeRepository": "https://github.com/scasella/qwen3-auto-interp"
+    }
+  </script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:           #fafaf8;
+      --paper:        #ffffff;
+      --fg:           #222;
+      --fg-mute:      #555;
+      --fg-faint:     #8a8a85;
+      --rule:         #e2e2dd;
+      --hi:           #f3f2ec;
+      --link:         #1a5fb4;
+      --link-visited: #5a3aa3;
+      --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 16.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(0,0,0,0.08); color: inherit; }
+
+    .site-header {
+      max-width: 720px; margin: 0 auto; padding: 28px 24px 0;
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 13px; color: var(--fg-mute);
+    }
+    .site-header a {
+      color: var(--fg-mute); text-decoration: none;
+      border-bottom: 1px dotted var(--fg-faint); padding-bottom: 1px;
+    }
+    .site-header a:hover { color: var(--fg); border-bottom-color: var(--fg); }
+
+    article {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 24px 64px;
+    }
+    .meta, .date {
+      color: var(--fg-faint); font-size: 13px;
+      margin-bottom: 8px; text-transform: none; letter-spacing: 0;
+    }
+
+    h1 {
+      font-size: 32px; line-height: 1.22; font-weight: 600;
+      margin: 0 0 10px; letter-spacing: -0.01em; color: #111;
+    }
+    .subtitle {
+      color: var(--fg-mute); font-size: 17px; font-weight: 400;
+      line-height: 1.5; margin: 0 0 24px;
+    }
+    h2 {
+      font-size: 22px; font-weight: 600; line-height: 1.3;
+      margin: 1.9em 0 0.5em; letter-spacing: -0.005em; color: #111;
+    }
+    h3 { font-size: 17px; font-weight: 600; margin: 1.5em 0 0.35em; }
+
+    p { margin: 0 0 0.9em; }
+    ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+    li { margin-bottom: 0.35em; }
+    li::marker { color: var(--fg-faint); }
+
+    a { color: var(--link); text-decoration: underline; text-decoration-color: rgba(26,95,180,0.4); }
+    a:visited { color: var(--link-visited); }
+    a:hover { text-decoration-color: var(--link); }
+
+    code {
+      font-family: var(--font-mono); font-size: 0.85em;
+      background: var(--hi); padding: 1px 5px; border-radius: 3px;
+    }
+    pre {
+      background: var(--hi); padding: 14px 18px; border-radius: 8px;
+      overflow-x: auto; margin: 1em 0; font-size: 13px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+    strong { font-weight: 600; color: var(--fg); }
+    em { font-style: italic; }
+
+    blockquote {
+      margin: 1em 0; padding: 6px 0 6px 18px;
+      border-left: 3px solid var(--rule); color: var(--fg-mute);
+    }
+    blockquote p { font-size: 15.5px; margin: 0; }
+
+    /* Paper links / pill button */
+    .paper-links {
+      display: flex; align-items: center; gap: 0.75rem;
+      margin: 18px 0 8px; flex-wrap: wrap;
+    }
+    .paper-links .btn-pill {
+      font-size: 13px; line-height: 1; color: var(--fg);
+      text-decoration: none; background: var(--paper);
+      border: 1px solid var(--rule); border-radius: 999px;
+      padding: 0.55rem 0.95rem 0.65rem;
+      transition: background 200ms ease;
+    }
+    .paper-links .btn-pill:hover { background: var(--hi); }
+
+    /* TL;DR */
+    .tldr {
+      margin: 1.2em 0 1.6em;
+      padding: 14px 18px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      font-size: 15.5px;
+    }
+    .tldr-label, .tldr .label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .tldr p { font-size: 15.5px; line-height: 1.6; color: var(--fg); margin: 0; }
+    .tldr p + p { margin-top: 0.6em; }
+
+    /* Callout */
+    .callout {
+      margin: 1.5em 0; padding: 14px 18px;
+      background: var(--hi); border-radius: 6px;
+    }
+    .callout-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-mute); margin-bottom: 8px;
+    }
+    .callout p { font-size: 15px; line-height: 1.55; color: var(--fg); margin: 0; }
+
+    /* Stat row */
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0;
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+    @media (min-width: 600px) {
+      .stat-row { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stat {
+      padding: 16px 18px;
+      border-right: 1px solid var(--rule);
+    }
+    .stat:first-child { padding-left: 0; }
+    .stat:last-child { border-right: 0; }
+    @media (max-width: 599px) {
+      .stat:nth-child(2n) { border-right: 0; }
+      .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+    }
+    .stat .k {
+      display: block;
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .stat .v {
+      font-size: 22px; font-weight: 600; color: var(--fg);
+      line-height: 1.1; letter-spacing: -0.01em;
+    }
+    .stat .s {
+      font-size: 12px; color: var(--fg-faint);
+      margin-top: 6px; line-height: 1.4;
+    }
+
+    /* Mode grid */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin: 1.5em 0;
+    }
+    @media (min-width: 600px) { .mode-grid { grid-template-columns: repeat(2, 1fr); } }
+    .mode-card {
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 16px 18px;
+      border: 1px solid var(--rule);
+    }
+    .mode-card .tag {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .mode-card .t {
+      display: block;
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      margin-bottom: 6px; letter-spacing: -0.005em;
+    }
+    .mode-card .desc {
+      font-size: 14px; line-height: 1.5; color: var(--fg-mute);
+    }
+
+    /* Table */
+    .table-wrap { margin: 1.5em 0; }
+    .table-label {
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 10px;
+    }
+    .table-label .id { color: var(--fg); margin-right: 12px; }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 12px 8px 0; text-align: left;
+      border-bottom: 1px solid var(--rule); color: var(--fg);
+    }
+    th {
+      font-weight: 600; color: var(--fg-mute);
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--fg-mute);
+    }
+    td.num { text-align: right; white-space: nowrap; }
+    td.pos { color: var(--fg); }
+    td.neg { color: var(--fg-faint); }
+    tr:last-child td { border-bottom: none; }
+    tr.highlight td { background: var(--hi); }
+    tr.totals td { border-top: 1px solid var(--fg-mute); }
+
+    /* Figure / chart */
+    figure.chart, figure { margin: 1.6em 0; }
+    figure svg, figure.chart svg {
+      display: block; width: 100%; height: auto;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+    }
+    figcaption {
+      font-size: 13px; color: var(--fg-mute);
+      line-height: 1.5; margin-top: 10px;
+    }
+    figcaption strong { color: var(--fg); font-weight: 500; }
+    @media (min-width: 960px) {
+      article > figure.chart, .body-main > figure.chart {
+        width: min(1100px, calc(100vw - 3rem));
+        max-width: none;
+        margin-left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+
+    /* Neg list */
+    .neg-list {
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+    }
+    .neg-list-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin: 14px 0 6px;
+    }
+    .neg-list ul { list-style: none; padding: 0; margin: 0; }
+    .neg-list li {
+      padding: 14px 0; border-bottom: 1px solid var(--rule);
+      font-size: 15px; line-height: 1.6; color: var(--fg-mute);
+      margin-bottom: 0;
+    }
+    .neg-list li:last-child { border-bottom: 0; }
+    .neg-list li strong { color: var(--fg); font-weight: 600; }
+
+    /* Break */
+    .break {
+      display: flex; align-items: center; justify-content: center;
+      margin: 3rem 0 2.5rem;
+      color: var(--fg-faint);
+      font-size: 11px; letter-spacing: 0.6em;
+    }
+
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.8em 0; }
+    .footer { font-size: 12.5px; color: var(--fg-faint); }
+
+    /* Reproducibility panel */
+    table.repro { margin: 1em 0 1.5em; }
+    table.repro th {
+      width: 7.5em; vertical-align: top; text-transform: none; letter-spacing: 0;
+      font-size: 13px; border-bottom: 1px solid var(--rule);
+    }
+    table.repro td { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    table.repro tr:last-child th { border-bottom: none; }
+
+    @media (max-width: 480px) {
+      .site-header { padding: 22px 20px 0; }
+      article { padding: 16px 20px 56px; }
+      h1 { font-size: 28px; }
+      .subtitle { font-size: 16px; }
+      .stat-row { grid-template-columns: 1fr; }
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+    <!-- PANES:HEAD:START -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" />
+  <link rel="preload" href="assets/fonts/readout.woff" as="font" type="font/woff" crossorigin />
+  <link rel="stylesheet" href="panes.css?v=19bf0b83" />
+  <script src="ascii.js?v=6f1f421a" defer></script>
+  <!-- PANES:HEAD:END -->
+  <link rel="stylesheet" href="explorer/straitjacket/embed/embed.css?v=ac715240" />
+  <noscript><style>.sjx-mount { display: none !important; }</style></noscript>
+  <script defer src="explorer/straitjacket/embed/embed.js?v=e769ce1e"></script>
+</head>
+<body class="pn-body panes-post">
+  <!-- PANES:BAR:START -->
+  <div class="split split--inner">
+    <aside class="side">
+      <div class="side__pin">
+        <figure class="side__art">
+          <pre data-landscape data-rows="22" aria-hidden="true">                                             
+                                             
+                                             
+                                             
+                       ==                    
+                    -======                  
+                 :----=======                
+          ::::::::::----=======              
+   :::::----:::::,,,:::--=================   
+    :::-----:::::,..,,:--==================  
+     :::::::::::::,...,:-===-============    
+       ::::::::::::::,,<b>@</b><b>@</b>------========      
+         ,,,,,,,:::--======----------        
+           ,,,..,,::-======-------           
+             ,,...,:-====------              
+              :::,,,::::---                  
+                 ::::::                      
+                                             
+                                             
+                                             
+                                             
+                                             </pre>
+        </figure>
+        <p class="side__name"><a href="/">Stephen<br> Casella<span class="accent">_</span></a></p>
+        <p class="side__bio">I study frozen language models: reading rules and cross-model structures out of their geometry, and adding fixed-size working memory without changing base weights.</p>
+        <nav class="side__nav" aria-label="Site">
+          <a href="research.html" aria-current="true">research</a>
+          <a href="projects.html">software</a>
+          <a href="/#contact">contact</a>
+        </nav>
+      </div>
+      <div class="side__links">
+        <a class="side__grid" href="blog_diversity.html" title="Pick a random integer between 1 and 100 — Qwen3-30B-A3B-Instruct put &gt;95% of its probability among the 100 candidate integers on 4, 42, and 47." aria-label="Pick a random integer between 1 and 100. Qwen3-30B-A3B-Instruct put more than 95% of its probability among the 100 candidate integers on three numbers: 4, 42, and 47. Read the write-up."><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></a>
+        <a href="https://github.com/scasella" rel="me">github.com/scasella</a>
+        <a href="https://huggingface.co/scasella91" rel="me">huggingface.co/scasella91</a>
+        <a href="https://www.linkedin.com/in/stevecasella/" rel="me">linkedin</a>
+      </div>
+    </aside>
+    <div class="split__main">
+      <p class="pn-status">
+        <a href="/">casella.dev</a>
+        <a href="/#flagships">flagships</a>
+        <a href="research.html">write-ups</a>
+        <a href="/#models">adapters</a>
+        <a href="projects.html">repos</a>
+        <a href="/#flagships">latest 2026-12-04</a>
+      </p>
+  <!-- PANES:BAR:END -->
+  <main class="post-main">
+  <article class="post">
+<h1>Tracing a 12-head lookup circuit across two sizes of Qwen3</h1>
+<!-- PANES:META:START -->
+    <p class="post-byline">[ <time datetime="2026-10-23">2026-10-23</time> · updated <time datetime="2026-10-25">2026-10-25</time> ] // Qwen3-0.6B &amp; Qwen3-1.7B · agent: gpt-6-luna // 12 MIN READ</p>
+  <!-- PANES:META:END -->
+        <p class="subtitle">Tell a language model that Rowan is red and Lumen is blue, then ask what color Rowan is. Somewhere inside 448 attention heads, it binds names to values and pulls back the right word. I traced that computation in Qwen3-0.6B to a clean three-stage, 12-head circuit—and then tested whether those same head coordinates carry over zero-shot to the larger Qwen3-1.7B.</p>
+        <div class="paper-links">
+          <a href="https://github.com/scasella/qwen3-auto-interp" class="btn-pill">GitHub repo</a>
+          <a href="https://github.com/scasella/qwen3-auto-interp/blob/b193b4aadbd6151216399ec710e6c1aa57ed4a9f/docs/RESULTS_INDEX.md" class="btn-pill">Results ledger</a>
+        </div>
+        <div class="tldr">
+          <span class="tldr-label">TL;DR</span>
+          <p>Using activation patching with Codex CLI agents running <code>gpt-6-luna</code>, I traced in-context key–value lookup in Qwen3 to a three-stage circuit of 12 attention heads: six heads in layers 11–14 identify which record the question asks about, three heads in layers 15–18 relay that signal to the answer position, and three heads in layers 19–22 attend to the matching record and copy its value into the answer.</p>
+          <p>The headline finding is cross-scale transfer. An independent search in Qwen3-1.7B rediscovered 5 of the 6 relay and copying heads at the exact same coordinates (passing all 108 criteria). Carrying the 6 identifying head coordinates from Qwen3-0.6B straight into Qwen3-1.7B with no new search steered answer preference in the predicted direction on <strong>92.2% to 100%</strong> of held-out prompts, passing all 63 criteria.</p>
+          <p>Along the way, I also found that copying head <code>19:5</code> still pointed to the right color on all 22 examined model errors (13 in study 1 and 9 in a gold/silver follow-up)—meaning the model often retrieves the right value internally before losing it downstream. The full study log, including failed and inconclusive runs, is in <a href="#study-record">Table 02</a> and the <a href="https://github.com/scasella/qwen3-auto-interp/blob/b193b4aadbd6151216399ec710e6c1aa57ed4a9f/docs/RESULTS_INDEX.md">results ledger</a>.</p>
+        </div>
+        <div class="stat-row">
+          <div class="stat">
+            <span class="k">Lookup circuit</span>
+            <div class="v">12 heads</div>
+            <div class="s">Three causal stages: identify (6) → relay (3) → copy (3)</div>
+          </div>
+          <div class="stat">
+            <span class="k">Shared across scale</span>
+            <div class="v">11 / 12</div>
+            <div class="s">5 rediscovered in Qwen3-1.7B; 6 carried zero-shot from 0.6B</div>
+          </div>
+          <div class="stat">
+            <span class="k">Zero-shot steering</span>
+            <div class="v">92.2–100%</div>
+            <div class="s">Held-out 1.7B prompts moved in the predicted direction (63/63 criteria)</div>
+          </div>
+          <div class="stat">
+            <span class="k">Head 19:5 on errors</span>
+            <div class="v">22 / 22</div>
+            <div class="s">Examined model errors (13 + 9) where 19:5 still favored the right color</div>
+          </div>
+        </div>
+
+        <h2 id="task">A tiny prompt that separates lookup from echoing</h2>
+        <p>If you want to watch a transformer look up a fact in context, you want the smallest prompt that still forces real binding. Here is the basic pair:</p>
+        <blockquote><p>Rowan is red.<br />Lumen is blue.<br />What color is Rowan?</p></blockquote>
+        <p>Now swap only the two names in the facts:</p>
+        <blockquote><p>Lumen is red.<br />Rowan is blue.<br />What color is Rowan?</p></blockquote>
+        <p>The question is identical. The colors sit in the exact same positions. Only the binding between names and colors changed, yet the right answer flips from red to blue. Toggling three binary switches—swapping the colors, changing which name the question asks about, or swapping the names in the facts—generates a clean family of 8 versions of the same prompt. (Rowan and Lumen are illustrative; from study 4 on, I drew fresh single-token keys for each study without looking at model outputs.)</p>
+<div class="sjx-mount">
+<div class="table-label" id="test-switch-t"><span class="id">Figure 01</span>The three switches</div>
+<div class="sjx" data-sj="test">
+<figure class="fig wide" id="test-switch" aria-labelledby="test-switch-t">
+    <div class="fig-head"><span class="ev" data-ev="schematic">Schematic</span></div>
+    <div class="plate">
+      <div class="ts-grid">
+        <div class="ts-left">
+          <div class="rec ts-card" id="test-card" data-a="0" data-b="0" data-c="0" aria-label="Example prompt">
+            <span class="ts-band" id="test-band" aria-hidden="true"><span class="ts-band-l"><span class="l"><span aria-hidden="true">◂</span>&nbsp;holds the asked-for name</span><span class="s"><span aria-hidden="true">◂</span>&nbsp;match</span></span></span>
+            <p class="rec-line" data-row="1"><span class="ts-slot" data-slot="k1"><span class="tok key" data-key="1">Rowan</span></span> is <span class="ts-slot" data-slot="c1"><span class="tok val" data-c="red" data-w="0">red</span></span>.</p>
+            <p class="rec-line" data-row="2"><span class="ts-slot" data-slot="k2"><span class="tok key" data-key="2">Lumen</span></span> is <span class="ts-slot" data-slot="c2"><span class="tok val" data-c="blue" data-w="1">blue</span></span>.</p>
+            <p class="rec-line rec-q">What color is <span class="tok key ts-qk">Rowan</span>? <span class="tok ans">Answer:</span> <span class="rec-out">→ <span class="tok val ts-ans" data-c="red">red</span></span></p>
+          </div>
+          <p class="rec-note">Rowan and Lumen are illustrative. From study 4 on, the keys were other single-token words, drawn fresh for each study.</p>
+          <output class="readout ts-say" id="test-say" aria-live="polite">The original prompt.</output>
+        </div>
+        <div class="ts-right">
+          <div class="ts-sws" role="group" aria-label="Switches">
+            <button type="button" class="sw" role="switch" aria-checked="false" data-k="a"><span class="sw-k"><svg viewBox="0 0 26 26" aria-hidden="true"><circle class="bdg-shape" cx="13" cy="13" r="11.5"/><text class="bdg-t" x="13" y="13.5">A</text></svg></span><span class="sw-l">Swap the colors</span></button>
+            <button type="button" class="sw" role="switch" aria-checked="false" data-k="b"><span class="sw-k"><svg viewBox="0 0 26 26" aria-hidden="true"><polygon class="bdg-shape" points="13,0.5 25.5,13 13,25.5 0.5,13"/><text class="bdg-t" x="13" y="13.5">B</text></svg></span><span class="sw-l">Ask about Lumen</span></button>
+            <button type="button" class="sw" role="switch" aria-checked="false" data-k="c"><span class="sw-k"><svg viewBox="0 0 26 26" aria-hidden="true"><rect class="bdg-shape" x="2" y="2" width="22" height="22"/><text class="bdg-t" x="13" y="13.5">C</text></svg></span><span class="sw-l">Swap the names between the facts</span></button>
+          </div>
+          <div class="ts-cubebox">
+            <svg class="ts-cube" id="test-cube" viewBox="0 0 120 120" aria-hidden="true"></svg>
+            <div class="ts-cubetx">
+              <p class="k">8 versions of one question</p>
+              <p class="ts-ver" id="test-ver"><b>Now:</b> <span class="nw">the original</span></p>
+              <p class="ts-ver" id="test-anl"><b>Right answer:</b> <span class="nw">red</span></p>
+            </div>
+            <p class="ts-ver ts-tuple tech-only" id="test-tuple"><span class="nw">(k_order, c_order, q_key)</span> <span class="nw">= (0, 0, 0)</span></p>
+          </div>
+        </div>
+      </div>
+      <div class="fig-ctrl ts-pair">
+        <p class="ts-pair-k" id="test-pair-k">Color words</p>
+        <fieldset class="seg" aria-labelledby="test-pair-k"><legend class="vh">Color words</legend><label><input type="radio" name="test-pair" value="0" checked><span>red/blue</span></label><label><input type="radio" name="test-pair" value="1"><span>green/yellow</span></label><label><input type="radio" name="test-pair" value="2"><span>gold/silver</span></label></fieldset>
+        <p class="ts-pair-c">The heads were found with red/blue. Green/yellow tests whether they transfer. Gold/silver appears in a follow-up that failed a calibration prerequisite, and again in study 8’s repairs.</p>
+      </div>
+    </div>
+    <figcaption>Switch C is the name swap above: the colors and the question stay where they are, and the answer still changes. Switch B asks about the other name with the facts unchanged, and switch A swaps the colors. The shaded line is the fact that holds the requested name. Schematic.</figcaption>
+    <details class="nums"><summary>Show the numbers</summary><div class="tbl-wrap" tabindex="0" role="region" aria-label="All 8 versions of the question"><table class="tbl ts-vt"><thead><tr><th>Switches on</th><th>First fact</th><th>Second fact</th><th>Asks about</th><th>Answer</th></tr></thead><tbody id="test-vt"></tbody><caption>The current version is marked. Each family of eight contains all of these; “none” is the original prompt.</caption></table></div></details>
+  </figure>
+</div>
+</div>
+
+        <p>That name swap is the key diagnostic. Any internal feature that merely echoes the string “Rowan” from the question stays identical across the two prompts; a feature that actually tracks <em>which record</em> answers the question has to change. To isolate those signals causally, I run the model on both prompts, transplant activations from one run into the other at specific heads and token positions (<em>activation patching</em>), and measure how the model’s <em>answer preference</em>—the logit gap between the two candidate color tokens at the next-word position—shifts.</p>
+
+        <h2 id="three-stages">Three stages: identify, relay, copy</h2>
+        <p>Both Qwen3-0.6B and Qwen3-1.7B have 448 attention heads: 16 heads in each of 28 layers. Tracing backward from the output logits with activation patching uncovered a linked 12-head circuit that splits in-context lookup into three clean stages:</p>
+        <ol>
+          <li><strong>Identify the requested record (layers 11–14).</strong> Six heads sitting over the question and the tokens right after it build a signal that depends on which earlier record matches the queried name.</li>
+          <li><strong>Relay it to the answer position (layers 15–18).</strong> Three heads at the answer token read that signal from the question region and move it into the residual stream where the answer is being computed.</li>
+          <li><strong>Select the source and copy its value (layers 19–22).</strong> Three later heads use that relayed signal to steer their attention onto the matching record’s color token and copy that value into the output logits.</li>
+        </ol>
+        <div class="sjx-mount">
+<div class="table-label" id="relay-map-t"><span class="id">Figure 02</span>Three stages, one answer</div>
+<div class="sjx" data-sj="relay">
+<figure class="fig wide" id="relay-map" aria-labelledby="relay-map-t">
+    <div class="fig-head"><span class="ev" data-ev="schematic">Map · layers to scale, positions schematic</span></div>
+    <div class="plate">
+      <div class="tm">
+        <div class="tm-dia">
+          <svg class="tm-svg" id="relay-tm-svg" role="img" aria-labelledby="relay-tm-title relay-tm-desc"><title id="relay-tm-title">The three-stage pathway in Qwen3-0.6B</title><desc id="relay-tm-desc">Columns are positions in the prompt: the two facts, the question, and the answer position. Rows are layers 11 to 22. Six stage-1 heads in layers 11 to 14 sit at the question. Three stage-2 heads in layers 15 to 17 sit at the answer position and read the question. Three stage-3 heads in layers 19 to 22 attend back to red in the first fact and copy it into the answer.</desc></svg>
+        </div>
+        <ol class="tm-cards" aria-label="The three stages">
+          <li class="tm-card" data-st="hop">
+            <p class="tm-k">Stage 1 · layers 11–14 · at the question</p>
+            <p class="tm-t">Identify the requested record</p>
+            <p class="tm-d">Six heads, working over the question and the text that follows it, influence a signal that depends on which record answers the question.</p>
+            <p class="tm-h"><span class="hid" data-stage="hop">13:6</span><span class="hid" data-stage="hop">12:6</span><span class="hid" data-stage="hop">13:14</span><span class="hid" data-stage="hop">14:12</span><span class="hid" data-stage="hop">11:9</span><span class="hid" data-stage="hop">13:15</span></p>
+            <p class="tm-e">Found by a screen at the question in study 11</p>
+          </li>
+          <li class="tm-card" data-st="route">
+            <p class="tm-k">Stage 2 · layers 15–17 · at Answer:</p>
+            <p class="tm-t">Relay it to the answer position</p>
+            <p class="tm-d">Three heads read that information from the question region and carry it to the position where the model is about to produce its answer.</p>
+            <p class="tm-h"><span class="hid" data-stage="route">15:4</span><span class="hid" data-stage="route">16:4</span><span class="hid" data-stage="route">17:1</span></p>
+            <p class="tm-e">Upstream study; confirmed in study 7 · Qwen3-1.7B uses 16:4, 17:1, 18:7</p>
+          </li>
+          <li class="tm-card" data-st="move">
+            <p class="tm-k">Stage 3 · layers 19–22 · at Answer:</p>
+            <p class="tm-t">Select the source and copy its value</p>
+            <p class="tm-d">Three heads use the relayed signal to direct their attention to one record’s value and copy that value into the answer.</p>
+            <p class="tm-h"><span class="hid" data-stage="move">19:5</span><span class="hid" data-stage="move">21:13</span><span class="hid" data-stage="move">22:9</span></p>
+            <p class="tm-e">Study 2; confirmed in study 7 · the same three in Qwen3-1.7B (study 10)</p>
+          </li>
+        </ol>
+      </div>
+    </div>
+    <figcaption>Qwen3-0.6B, one row per layer, drawn to scale; positions within the prompt and within a layer are schematic. The pulse follows the hand-off from the question to the answer. In Qwen3-1.7B, the relay stage uses 18:7 in place of 15:4.</figcaption>
+    
+    <button type="button" class="btn replay" data-replay hidden>↻ Replay</button>
+  </figure>
+</div>
+</div>
+<details class="sjx-numbers" open>
+<summary>Table 01 as numbers</summary>
+<div class="table-wrap">
+          <div class="table-label"><span class="id">Table 01</span>The twelve heads, as layer:head (zero-based)</div>
+          <table>
+            <thead>
+              <tr><th>Stage</th><th>Qwen3-0.6B</th><th>Qwen3-1.7B</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>1. Identify the requested record</td><td>13:6, 12:6, 13:14, 14:12, 11:9, 13:15</td><td>The same six, fixed from 0.6B</td></tr>
+              <tr><td>2. Relay it to the answer position</td><td>15:4, 16:4, 17:1</td><td>16:4, 17:1, 18:7 (found by search)</td></tr>
+              <tr><td>3. Select the source and copy its value</td><td>19:5, 21:13, 22:9</td><td>19:5, 21:13, 22:9 (found by search)</td></tr>
+            </tbody>
+          </table>
+        </div>
+</details>
+        <p>Because each experiment lets the transplanted signal travel <em>only</em> along the candidate pathway while holding other inputs fixed, we can watch each hand-off happen causally rather than guessing from attention maps alone.</p>
+        <p>In study 7—which passed all 80 of its criteria in Qwen3-0.6B—patching just the routing signal fed into the three copying heads shifted their average attention toward the transplanted record by a median of <strong>14 to 21 percentage points</strong>, pulling their logit contribution right along with it. Crucially, that still happened under the name swap where the question tokens never changed, ruling out a simple name-echo shortcut. In the same study, isolating the value-copying step by patching at the color positions shifted answer preference by a median of <strong>4.14 logits</strong>, against just <strong>0.02</strong> when patching elsewhere—and the exact same heads worked unchanged on fresh color words (green and yellow).</p>
+        <p>When I added the upstream identifying heads in study 11, patching the full three-stage circuit in Qwen3-0.6B moved answer preference in the predicted direction on all <strong>192 held-out prompts</strong> (128 main prompts plus 64 with fresh colors) and all 64 calibration prompts, passing all 63 mechanism criteria. (The study’s overall verdict was marked failed only because the unmodified 0.6B model answered 101 of 128 held-out prompts correctly against a prerequisite of 103—the mechanism itself behaved cleanly across every prompt.)</p>
+        <p>Functionally, the relayed signal acts like an address or pointer telling the copying heads which record to read before they fetch its color. That is a causal role, not yet a decoded representation—we know what the signal <em>does</em>, not yet whether it encodes slot position, record identity, or a blend of both.</p>
+
+        <h2 id="transfer">The circuit transfers across scale—zero-shot</h2>
+        <p>Finding a clean circuit in a 600-million-parameter model is fun on its own, but the question I really cared about was whether circuits stay put as models scale up. Qwen3-0.6B and Qwen3-1.7B have the same 28-layer, 16-head grid, so a coordinate like <code>19:5</code> names the same slot in both networks. Does a circuit map discovered in the smaller model actually predict where lookup lives in the larger one?</p>
+        <p>I tested this in two steps. First, in study 10, an independent search on Qwen3-1.7B’s calibration prompts hunted for stages 2 and 3 from scratch. It came back with the <strong>exact same three copying heads</strong> (<code>19:5</code>, <code>21:13</code>, <code>22:9</code>) and <strong>two of the three relay heads</strong> (<code>16:4</code>, <code>17:1</code>), swapping only <code>15:4</code> for <code>18:7</code>. Study 10 passed all 108 of its criteria (including 36 on calibration prompts).</p>
+        <p>Second, in study 12, I turned the smaller model’s upstream heads into a strict zero-shot prediction. I took the six identifying head coordinates found in Qwen3-0.6B (<code>13:6</code>, <code>12:6</code>, <code>13:14</code>, <code>14:12</code>, <code>11:9</code>, <code>13:15</code>), dropped them directly into Qwen3-1.7B with no new search, and reused all 63 mechanism criteria from 0.6B unchanged. Would interventions at those six coordinates feed the larger model’s relay and copying stages as predicted?</p>
+        <p>They did. Interventions starting at the six heads moved Qwen3-1.7B’s answer preference in the predicted direction on <strong>92.2% to 100% of held-out prompts</strong> across both swap types and both held-out prompt sets. Study 12 passed every criterion (63 of 63), and the unmodified 1.7B model answered 127 of the 128 main held-out prompts correctly.</p>
+<div class="sjx-mount">
+<div class="table-label" id="scale-map-t"><span class="id">Figure 03</span>Same coordinates, two models</div>
+<div class="sjx" data-sj="scale">
+<figure class="fig wide" id="scale-map" aria-labelledby="scale-map-t">
+    <div class="fig-head"><span class="ev" data-ev="confirmed">Head positions real · studies 10 and 12</span></div>
+    <div class="plate">
+      <div class="s9-ctrl">
+        <fieldset class="seg s9-seg">
+          <legend class="vh">Which test to show</legend>
+          <label><input type="radio" name="scale-step" value="search"><span><b>1 · Separate search</b><small>study 10 · copying and relay heads</small></span></label>
+          <label><input type="radio" name="scale-step" value="carry" checked><span><b>2 · Carried over</b><small>study 12 · six identifying heads</small></span></label>
+        </fieldset>
+      </div>
+      <div class="s9-wrap" id="scale-wrap">
+        <svg class="s9-svg" id="scale-svg" role="img" aria-label="Two head grids side by side, Qwen3-0.6B on the left and Qwen3-1.7B on the right, each 28 layers by 16 heads. Lines join heads at the same coordinates in both models: the three copying heads 19:5, 21:13 and 22:9 and the relay heads 16:4 and 17:1, found again by a separate search in the larger model, and the six identifying heads 13:6, 12:6, 13:14, 14:12, 11:9 and 13:15, carried from the small model with no new search. Relay head 15:4 appears only in the small model and 18:7 only in the larger one."></svg>
+      </div>
+      <ul class="s9-legend">
+        <li><span class="s9-key s9-gl"><i data-s="hop"></i></span><span><b>Stage 1 · identifying heads.</b> Six found in Qwen3-0.6B, carried to Qwen3-1.7B with no new search (study 12).</span></li>
+        <li><span class="s9-key s9-gl"><i data-s="route"></i></span><span><b>Stage 2 · relay heads.</b> 16:4 and 17:1 found again by the separate search (study 10).</span></li>
+        <li><span class="s9-key s9-gl"><i data-s="move"></i></span><span><b>Stage 3 · copying heads.</b> 19:5, 21:13 and 22:9, the same three found again by the separate search (study 10).</span></li>
+        <li><span class="s9-key"><i class="rg"></i></span><span>Found in one model only: <span class="hid" data-stage="route">15:4</span> in Qwen3-0.6B, <span class="hid" data-stage="route">18:7</span> in Qwen3-1.7B.</span></li>
+        <li><span class="s9-key"><i class="ln"></i></span><span>A line joins the same layer and head number in both models.</span></li>
+        
+      </ul>
+      <output class="readout s9-ro" id="scale-ro" for="scale-svg"></output>
+    </div>
+    <figcaption>Each grid is one model, layer 0 at the bottom and 16 heads across. Head positions are real; the pulse shows only the order of the hand-off. Eleven of the twelve locations are shared: six because they were carried over, five because the separate search found them again.</figcaption>
+    <button type="button" class="btn replay" data-replay hidden>↻ Replay</button>
+  </figure>
+</div>
+</div>
+
+        <p>To keep that number grounded: 92.2%–100% tracks direction rather than final accuracy, effect sizes differed from 0.6B, and an ungated check carrying all 12 original 0.6B coordinates verbatim (keeping <code>15:4</code> instead of <code>18:7</code>) missed one main threshold. Even with that single swapped relay head, 11 of 12 coordinates match across a nearly 3× jump in parameters—five rediscovered independently and six transferred zero-shot. That echoes a theme from my <a href="blog_reusable_binary_assurance.html">OpenSSL proof-reuse work</a>: once you map a mechanism cleanly in a smaller target, the map can become a starting point for the next model instead of searching from zero.</p>
+
+        <h2 id="retrieval-vs-answer">Head 19:5 knew the right answer even when the model missed it</h2>
+        <p>One of the most interesting surprises showed up when I looked at the prompts Qwen3-0.6B got wrong.</p>
+        <p>On the first study’s 128 held-out two-record prompts, the full model answered 115 right and made 13 errors. Yet a direct readout of a single copying head, <code>19:5</code>, still favored the correct color on all 13 of those errors. In a separate test with “gold” and “silver,” the same head favored the correct value on all 9 of the model’s calibration errors—22 for 22 across both error sets. (Neither run cleared its own accuracy gate, so these readouts are descriptive findings from those runs.)</p>
+<div class="sjx-mount">
+<div class="table-label" id="knew-tickets-t"><span class="id">Figure 04</span>22 wrong answers, one head pointing the right way</div>
+<div class="sjx" data-sj="knew">
+<figure class="fig wide" id="knew-tickets" aria-labelledby="knew-tickets-t">
+    <div class="fig-head"><span class="ev" data-ev="descriptive">Descriptive · study 1 and gold/silver</span></div>
+    <div class="plate">
+      <div class="k8-tix">
+        <div class="k8-spec" aria-hidden="true">
+          <div class="k8-tk"><span class="k8-tg">study 1</span><span class="k8-th"><i class="k8-dot"></i><i class="k8-ok">✓</i></span><span class="k8-tb"><i class="k8-no">✕</i></span></div>
+          <div class="k8-spl">
+            <span></span>
+            <p><span class="k8-sk">19:5 pointed to</span><span class="k8-sv"><i class="k8-dot"></i><i class="k8-ok">✓ right color</i></span></p>
+            <p><span class="k8-sk">Final answer</span><span class="k8-sv"><i class="k8-no">✕ wrong</i></span></p>
+          </div>
+        </div>
+        <div class="k8-grp" role="img" aria-label="Study 1, red/blue: 13 wrong answers. On every one, head 19:5’s readout pointed to the right color.">
+          <p class="k8-gl"><b>13</b><span>study 1 · red/blue errors</span></p>
+          <ul class="tickets" style="--tc:7" data-g="v1"></ul>
+        </div>
+        <div class="k8-grp" role="img" aria-label="Gold/silver test: 9 wrong answers. On every one, head 19:5 pointed to the right answer.">
+          <p class="k8-gl"><b>9</b><span>g/s · gold/silver errors</span></p>
+          <ul class="tickets" style="--tc:5" data-g="g/s"></ul>
+        </div>
+      </div>
+      <div class="k8-sum">
+        <div class="k8-tot">
+          <p class="stat-n"><span class="count" data-to="22">22</span><span class="stat-of"> of 22</span></p>
+          <p class="stat-say">wrong answers examined. On every one, head 19:5 pointed to the right color.</p>
+        </div>
+        
+      </div>
+      
+    </div>
+    <figcaption>Each ticket is one model error: 13 on study 1’s held-out prompts and 9 on the gold/silver test’s calibration prompts. On every one, head 19:5’s readout favored the correct value. Neither study passed its own overall test, so these are descriptive findings; ticket order is illustrative.</figcaption>
+    
+    <button type="button" class="btn replay" data-replay hidden>↻ Replay</button>
+  </figure>
+</div>
+</div>
+
+        <p>Patching confirmed that <code>19:5</code> wasn’t a passive bystander: it was actively pushing the output logits toward the right answer, and downstream computation simply outweighed it. That raised an obvious follow-up: if a copying head already has the right answer, can we fix model errors by turning the copying heads up?</p>
+        <p>On harder four-record prompts, naive amplification backfired. The three copying heads turned out to have opposing positional biases—<code>19:5</code> leaned toward the last record, while <code>21:13</code> and <code>22:9</code> leaned away from it—so turning all three up also amplified values pulled from the wrong slot. My first amplification attempt raised the median margin on calibration prompts, yet made 15 of their 17 existing errors worse.</p>
+        <p>The later repair accounted for those position preferences. Before each head mixed in values, it subtracted part of that head’s habitual lean toward particular record slots, and then amplified head <code>22:9</code>, using settings chosen on calibration prompts and frozen. On the 192 held-out four-record prompts in study 8, that targeted repair fixed <strong>6 errors</strong> and introduced only <strong>1</strong> new error (a net gain of 5), whereas naively amplifying all three copying heads fixed 10 and broke 7 (net 3). The repair still missed 3 of its 4 registered gates—tying naive amplification on fresh colors and going 2 fixed / 2 broken on gold/silver—so it is a pilot rather than a finished fix. Still, it shows how mechanistic detail pays off: understanding how the heads split the work led directly to a cleaner edit with far less collateral damage.</p>
+<div class="sjx-mount">
+<div class="table-label" id="crowd-repair-t"><span class="id">Figure 05</span>Fixed and broken: the repair against naive amplification</div>
+<div class="sjx" data-sj="crowd">
+<figure class="fig wide" id="crowd-repair" aria-labelledby="crowd-repair-t">
+    <div class="fig-head"><span class="fig-chips"><span class="ev" data-ev="measured">Measured · study 8, held-out prompts</span></span></div>
+    <div class="plate">
+      <div class="cr-vs">
+        <div class="cr-b" data-k="repair">
+          <p class="cr-r"><span class="vh">6 fixed to 1 broken</span><span aria-hidden="true"><span class="f">6</span><span class="c">:</span><span class="b">1</span></span></p>
+          <p class="cr-fb">fixed : broken</p>
+          <p class="cr-name">Re-aim attention + turn up 22:9</p>
+          
+        </div>
+        <p class="cr-vs-mid">vs</p>
+        <div class="cr-b" data-k="naive">
+          <p class="cr-r"><span class="vh">10 fixed to 7 broken</span><span aria-hidden="true"><span class="f">10</span><span class="c">:</span><span class="b">7</span></span></p>
+          <p class="cr-fb">fixed : broken</p>
+          <p class="cr-name">Turn the copying heads up</p>
+          
+        </div>
+      </div>
+      <div class="fb" id="crowd-fb">
+        <div class="fb-row" aria-hidden="true"><span class="fb-label"></span><span class="fb-head">✕ broken</span><span></span><span class="fb-head">fixed ✓</span><span class="fb-net fb-head">net</span></div>
+        <div class="fb-row"><span class="fb-label">Re-aim attention + turn up 22:9 (study 8)</span>
+          <span class="fb-break" role="img" aria-label="1 broken"><i class="u" data-s="break"></i></span>
+          <span class="fb-axis" aria-hidden="true"></span>
+          <span class="fb-fix" role="img" aria-label="6 fixed"><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i></span>
+          <span class="fb-net">net +5</span></div>
+        <div class="fb-row"><span class="fb-label">Turn the copying heads up (naive, same 192 prompts)</span>
+          <span class="fb-break" role="img" aria-label="7 broken"><i class="u" data-s="break"></i><i class="u" data-s="break"></i><i class="u" data-s="break"></i><i class="u" data-s="break"></i><i class="u" data-s="break"></i><i class="u" data-s="break"></i><i class="u" data-s="break"></i></span>
+          <span class="fb-axis" aria-hidden="true"></span>
+          <span class="fb-fix" role="img" aria-label="10 fixed"><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i><i class="u" data-s="fix"></i></span>
+          <span class="fb-net">net +3</span></div>
+        
+      </div>
+      
+      <div class="cr-foot">
+        <p class="cr-note">Its settings were chosen on calibration prompts and then frozen.</p>
+        <span class="stamp cr-stamp" data-v="fail" id="crowd-stamp">Failed<small>3 of its 4 gates</small><small>Tied on fresh colors</small></span>
+      </div>
+    </div>
+    <figcaption>One square per prompt, on the same 192 held-out four-record prompts. The repair fixed six errors and introduced one; naive amplification of all three copying heads fixed ten and broke seven. The repair still failed its registered test, and on fresh colors its net gain only tied naive amplification.</figcaption>
+    
+    <button type="button" class="btn replay" data-replay hidden>↻ Replay</button>
+  </figure>
+</div>
+</div>
+
+        <p>In my <a href="blog_fact_probe.html">Llama 3.1 8B fact-probe post</a>, I asked whether internal activations know when a generated claim is wrong. Here we get a concrete glimpse of the mechanics behind that gap: a model can retrieve the right value in a mid-to-late head and still get outvoted before the final token.</p>
+
+        <h2 id="harness">Running the campaign with coding agents on a laptop</h2>
+        <p>Every experiment in this project ran locally on a single 24 GB Apple M4 Pro MacBook Pro, using an agent harness that builds controlled prompt families, runs activation-patching sweeps, grades results against frozen checks, and logs every study.</p>
+        <p>The agents, Codex CLI calls running gpt-6-luna, proposed hypotheses, ran the patching scripts, and drafted reviews while I directed the research—choosing designs, word lists, record formats, and pass bars before each run. The harness made three habits effortless: testing competing accounts (for example, ruling out a rival hypothesis that names were stamped directly onto color tokens), chaining backward from copying heads to relay heads to identifying heads, and refusing to round up near-misses—like study 1 landing at 115 of 128 against a 116 bar.</p>
+<div class="sjx-mount">
+<div class="table-label" id="straitjacket-miss-t"><span class="id">Figure 06</span>One prompt short</div>
+<div class="sjx" data-sj="straitjacket">
+<figure class="fig wide" id="straitjacket-miss" aria-labelledby="straitjacket-miss-t">
+    <div class="fig-head"><span class="ev" data-ev="measured">Measured · study 1 (inconclusive)</span></div>
+    <div class="plate nm">
+      <div class="nm-wrap">
+        <div class="units nm-units" id="straitjacket-units" style="--cols: 16" role="img" aria-label="128 held-out prompts: the model answered 115 right and 13 wrong. The sealed bar needed 116 right."></div>
+        <span class="nm-mark" id="straitjacket-mark" aria-hidden="true"></span>
+        <span class="nm-mlab" aria-hidden="true"><span class="nw">Sealed bar: at least 116 of 128</span></span>
+      </div>
+      <div class="nm-side">
+        <p class="stat-n sm nm-big">115/128 = 89.84%</p>
+        <p class="nm-say">The unmodified model’s score in study 1, one prompt short of the sealed bar.</p>
+        <span class="stamp big" id="straitjacket-inc" data-v="inconclusive">Inconclusive</span>
+        <p class="nm-small">The head under study, <span class="hid" data-stage="move">19:5</span> (layer 19, head 5), passed every head-level check on these same 128 prompts.</p>
+      </div>
+      <ul class="nm-key" aria-hidden="true">
+        <li><span class="units"><i class="u" data-s="on"></i></span>answered right: 115</li>
+        <li><span class="units"><i class="u" data-s="off"></i></span>answered wrong: 13 (one is ringed)</li>
+        <li><span class="units"><i class="u" data-s="miss"></i></span>ringed: the 116th right answer the bar needed</li>
+      </ul>
+    </div>
+    <figcaption>The sealed rule needed 116 right answers out of 128. The unmodified model gave 115, so study 1 was marked inconclusive rather than rounded up, and no finished study was regraded. Counts are exact; positions are illustrative.</figcaption>
+    
+    <button type="button" class="btn replay" data-replay hidden>↻ Replay</button>
+  </figure>
+</div>
+</div>
+
+        <p>For readers interested in the full verification machinery—planted control models, dual-process determinism checks, independent NumPy audits, and citation-by-reference reviews—everything is documented in the <a href="https://github.com/scasella/qwen3-auto-interp/blob/b193b4aadbd6151216399ec710e6c1aa57ed4a9f/docs/ARCHITECTURE.md">harness documentation</a> and <a href="https://github.com/scasella/qwen3-auto-interp">GitHub repository</a>.</p>
+
+        <h2 id="caveats">Related work, caveats, and what’s next</h2>
+        <p>This sits alongside Prakash et al.’s <a href="https://finetuning.baulab.info/">entity-tracking circuits</a> in Llama-7B and Gur-Arieh, Geva, and Geiger’s work on <a href="https://arxiv.org/html/2510.06182v2">mixing retrieval mechanisms</a>, adding a causally patched three-stage map across two Qwen3 sizes and a zero-shot coordinate transfer test between them.</p>
+        <p>A few grounded caveats to keep in mind:</p>
+        <ul>
+          <li><strong>Controlled scope.</strong> All prompts are short synthetic two- or four-record lookups, scored on next-token logit preference between two candidate words rather than free-form generation. One attempt at structured YAML, JSON, and Markdown records (study 9) failed both tracks.</li>
+          <li><strong>Threshold revision before study 7.</strong> Study 7 passed after three thresholds were adjusted beforehand using earlier runs (the accuracy bar moved from 85% to 80%, alongside two attention-shift thresholds); earlier failed studies were left un-regraded, and later studies kept the 80% bar.</li>
+          <li><strong>Partial map, not a complete theory.</strong> These 12 heads carry a strong causal pathway—and matching coordinates across two related Qwen3 sizes does not prove the heads are identical, especially with <code>18:7</code> replacing <code>15:4</code> in 1.7B—but other components still participate.</li>
+        </ul>
+        <p>Two natural next experiments jump right out of these results: first, carry the same fixed head coordinates into longer contexts and structured formats to see where the circuit breaks or adapts; second, decouple record position from record identity to decode what the relayed routing signal actually represents.</p>
+
+        <h2 id="study-record">Full study record</h2>
+        <p>Before moving to this controlled prompt family, an early sweep over real text tested 36 hypotheses with no survivors. Table 02 lists all 12 numbered studies and follow-ups in order; full run notes and post-hoc diagnostics are in the <a href="https://github.com/scasella/qwen3-auto-interp/blob/b193b4aadbd6151216399ec710e6c1aa57ed4a9f/docs/RESULTS_INDEX.md">results ledger</a>.</p>
+        <div class="sjx-mount">
+<div class="table-label" id="ledger-strip-t"><span class="id">Figure 07</span>Every study, in order</div>
+<div class="sjx" data-sj="ledger">
+<figure class="fig wide" id="ledger-strip" aria-labelledby="ledger-strip-t">
+    <div class="fig-head"><span class="ev" data-ev="measured">Measured · formal verdicts</span></div>
+    <div class="plate">
+      <ol class="rh" id="ledger-rh" aria-label="Study verdicts in order"><li><span class="rh-c" data-v="inconclusive"><span class="rh-r">1</span><span class="rh-v">inconclusive</span></span></li><li><span class="rh-c" data-v="inconclusive" data-f><span class="rh-r">gold/silver</span><span class="rh-v">inconclusive</span></span></li><li><span class="rh-c" data-v="fail"><span class="rh-r">2</span><span class="rh-v">failed</span></span></li><li><span class="rh-c" data-v="rejected"><span class="rh-r">3</span><span class="rh-v">rejected</span></span></li><li><span class="rh-c" data-v="fail" data-f><span class="rh-r">upstream</span><span class="rh-v">failed</span></span></li><li><span class="rh-c" data-v="fail"><span class="rh-r">4</span><span class="rh-v">failed</span></span></li><li><span class="rh-c" data-v="fail"><span class="rh-r">5</span><span class="rh-v">failed</span></span></li><li><span class="rh-c" data-v="fail"><span class="rh-r">6</span><span class="rh-v">failed</span></span></li><li><span class="rh-c" data-v="pass"><span class="rh-r">7</span><span class="rh-v">passed · 0.6B</span></span></li><li><span class="rh-c" data-v="fail"><span class="rh-r">8</span><span class="rh-v">failed</span></span></li><li><span class="rh-c" data-v="fail"><span class="rh-r">9</span><span class="rh-v">failed</span></span></li><li><span class="rh-c" data-v="pass"><span class="rh-r">10</span><span class="rh-v">passed · 1.7B</span></span></li><li><span class="rh-c" data-v="fail"><span class="rh-r">11</span><span class="rh-v">failed</span></span></li><li><span class="rh-c" data-v="pass"><span class="rh-r">12</span><span class="rh-v">passed · 1.7B</span></span></li></ol>
+      <p class="rh-key" aria-hidden="true"><span><i></i>numbered study</span><span><i class="f"></i>follow-up study</span><span><i class="p"></i>passed every registered gate</span></p>
+      <div class="rh-foot"><button type="button" class="btn ghost replay" data-replay hidden aria-label="Replay the run chips">↻ Replay</button></div>
+    </div>
+    <figcaption>Three of the twelve numbered studies passed every registered gate: study 7 in Qwen3-0.6B, and studies 10 and 12 in Qwen3-1.7B. Study 11 met all 63 of its mechanism criteria but failed its accuracy prerequisite.</figcaption>
+  </figure>
+</div>
+</div>
+<div class="table-wrap">
+          <div class="table-label"><span class="id">Table 02</span>The study record, from the results ledger and run reports</div>
+          <table>
+            <thead>
+              <tr><th>Study</th><th>Model</th><th>What it tested</th><th>Verdict</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>1</td><td>0.6B</td><td>Search for a head that retrieves the value; selected 19:5</td><td>Inconclusive: 19:5 passed its head-level tests, but the model answered 115 of 128 against a required 116</td></tr>
+              <tr><td>Gold/silver</td><td>0.6B</td><td>19:5 with new answer words and record formats</td><td>Inconclusive: calibration accuracy 55 of 64, below 90%; held-out swaps moved in the predicted direction on 128 of 128</td></tr>
+              <tr><td>2</td><td>0.6B</td><td>Value copying by 19:5, 21:13 and 22:9</td><td>Failed: discovery accuracy 56 of 64, below 90%, and no held-out errors to fix; the copying and new-color tests passed</td></tr>
+              <tr><td>3</td><td>0.6B</td><td>Amplification repair on four-record prompts</td><td>Rejected: every candidate broke correct answers, so none was selected</td></tr>
+              <tr><td>Upstream</td><td>0.6B</td><td>Relay heads 15:4, 16:4 and 17:1</td><td>Failed single-head, attention-shift and accuracy requirements; the three-head group passed its double-dissociation test</td></tr>
+              <tr><td>4</td><td>0.6B</td><td>The last two stages; the name-stamping account</td><td>Failed four of five gates; the name-stamping prediction failed</td></tr>
+              <tr><td>5</td><td>0.6B</td><td>The routing-signal interpretation, on new prompts</td><td>Failed four of five gates, though every routing intervention moved in the predicted direction</td></tr>
+              <tr><td>6</td><td>0.6B</td><td>New inline templates</td><td>Failed three of five gates; 77 of 80 scientific criteria passed</td></tr>
+              <tr><td>7</td><td>0.6B</td><td>The last two stages, with revised thresholds</td><td>Passed every gate; 80 of 80 criteria</td></tr>
+              <tr><td>8</td><td>0.6B</td><td>Calibrated repairs</td><td>Failed three of four gates; 6 fixed and 1 broken on held-out four-record prompts</td></tr>
+              <tr><td>9</td><td>0.6B</td><td>Structured records: YAML, JSON and Markdown</td><td>Failed both tracks</td></tr>
+              <tr><td>10</td><td>1.7B</td><td>Separate search for the last two stages</td><td>Passed every gate; 108 of 108 criteria (36 on calibration prompts), on a third attempt after an interrupted run and a numerical-tolerance failure</td></tr>
+              <tr><td>11</td><td>0.6B</td><td>Search for the identifying stage; the full three-stage route</td><td>Failed: 63 of 63 mechanism criteria, but 101 of 128 correct against a required 103</td></tr>
+              <tr><td>12</td><td>1.7B</td><td>The six identifying locations, fixed from 0.6B</td><td>Passed every gate; 63 of 63 criteria</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="reproducibility">Code and reproducibility</h2>
+        <table class="repro">
+          <tbody>
+            <tr><th scope="row">Models</th><td>Targets: <code>Qwen/Qwen3-0.6B</code> (<code>c1899de</code>) and <code>Qwen/Qwen3-1.7B</code> (<code>70d244c</code>), BF16 weights on one 24 GB Apple M4 Pro MacBook Pro (MPS). Agents: Codex CLI running <code>gpt-6-luna</code>.</td></tr>
+            <tr><th scope="row">Data</th><td>Synthetic two- and four-record lookup prompts (red/blue, green/yellow, gold/silver) from response-blind word lists; templates and word lists are in the repo, while frozen prompt sets and raw run arrays stay private (<a href="https://github.com/scasella/qwen3-auto-interp/blob/b193b4aadbd6151216399ec710e6c1aa57ed4a9f/OMISSIONS.md">what is left out</a>).</td></tr>
+            <tr><th scope="row">Code</th><td><a href="https://github.com/scasella/qwen3-auto-interp">scasella/qwen3-auto-interp</a> (Apache-2.0): harness, patching runners, planted controls, auditors, and unit tests.</td></tr>
+            <tr><th scope="row">Full details</th><td><a href="https://github.com/scasella/qwen3-auto-interp/blob/b193b4aadbd6151216399ec710e6c1aa57ed4a9f/docs/RESULTS_INDEX.md">Results ledger</a>, <a href="https://github.com/scasella/qwen3-auto-interp/blob/b193b4aadbd6151216399ec710e6c1aa57ed4a9f/docs/PAPER.md">manuscript</a>, <a href="https://github.com/scasella/qwen3-auto-interp/blob/b193b4aadbd6151216399ec710e6c1aa57ed4a9f/docs/ARCHITECTURE.md">harness architecture</a>, and <a href="https://github.com/scasella/qwen3-auto-interp/blob/b193b4aadbd6151216399ec710e6c1aa57ed4a9f/docs/BLOG_POST.md">longer technical write-up</a>.</td></tr>
+          </tbody>
+        </table>
+    <div class="sjx sjx-global">
+<svg id="sj-sprite" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
+  <defs>
+    <pattern id="sj-hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="6" height="6" style="fill:var(--plate)"/>
+      <line x1="0" y1="0" x2="0" y2="6" style="stroke:var(--hatch)" stroke-width="1.6"/>
+    </pattern>
+    <pattern id="sj-hatch-dense" width="3.5" height="3.5" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+      <rect width="3.5" height="3.5" style="fill:var(--plate)"/>
+      <line x1="0" y1="0" x2="0" y2="3.5" style="stroke:var(--hatch)" stroke-width="1.4"/>
+    </pattern>
+    <marker id="sj-arrow" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--ink)"/></marker>
+    <marker id="sj-arrow-route" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--route)"/></marker>
+    <marker id="sj-arrow-move" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--move)"/></marker>
+    <marker id="sj-arrow-key" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" style="fill:var(--key)"/></marker>
+    <path id="sj-seal-path" d="M56,56 m-46,0 a46,46 0 1,1 92,0 a46,46 0 1,1 -92,0"/>
+  </defs>
+  <symbol id="sj-seal-ring" viewBox="0 0 112 112">
+    <circle cx="56" cy="56" r="54" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    <circle cx="56" cy="56" r="51.5" fill="none" stroke="currentColor" stroke-width=".6"/>
+    <circle cx="56" cy="56" r="39.5" fill="none" stroke="currentColor" stroke-width="1"/>
+    <circle cx="56" cy="56" r="37" fill="none" stroke="currentColor" stroke-width=".7" stroke-dasharray="1 2.4"/>
+    <text font-size="7.4" letter-spacing="1.05" fill="currentColor" style="font-family:var(--f-mono);font-weight:500"><textPath href="#sj-seal-path">PRE-REGISTERED · SEALED BEFORE INFERENCE · SHA-256 ·</textPath></text>
+  </symbol>
+  <symbol id="sj-lock" viewBox="0 0 24 24">
+    <rect x="4.5" y="10.5" width="15" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    <path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="1.6"/>
+    <circle cx="12" cy="15.2" r="1.4" fill="currentColor"/><path d="M12 16.2v2" stroke="currentColor" stroke-width="1.6"/>
+  </symbol>
+  <symbol id="sj-check" viewBox="0 0 16 16"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></symbol>
+  <symbol id="sj-cross" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square"/></symbol>
+</svg>
+<div id="sj-tip" role="tooltip" hidden></div>
+<div id="sj-live" class="vh" aria-live="polite"></div>
+</div>
+    <!-- PANES:NEXT:START -->
+    <nav class="post-next" aria-label="More research">
+      <a href="blog_gemma_blind_search.html"><span>next →</span><span>Blindly searching Gemma 3 1B for steerable internal features</span></a>
+      <a class="post-next__all" href="research.html">← all research</a>
+    </nav>
+  <!-- PANES:NEXT:END -->
+  </article>
+  </main>
+  <!-- PANES:FOOT:START -->
+    <footer class="pn-foot">
+      <p>Personal projects. Not affiliated with or endorsed by my employer. No employer data, infrastructure, or confidential information used.</p>
+    </footer>
+    </div>
+  </div>
+  <!-- PANES:FOOT:END -->
+</body>
+</html>
