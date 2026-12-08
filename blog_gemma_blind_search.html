@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Blindly searching Gemma 3 1B for steerable internal features | Stephen Casella</title>
+  <meta name="description" content="Can an agent-built unsupervised search pull real, causally steerable features out of Gemma 3 1B without labeling concepts up front? It recovered parenthesis and quotation state, found grammatical directions across layers, and confirmed a layer-12 steering direction (Δ 1.49 vs. 0.75 random max) that matches a blend of Gemma Scope 2 latents." />
+  <meta name="author" content="Stephen Casella" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#17160c" />
+  <link rel="canonical" href="https://casella.dev/blog_gemma_blind_search.html" />
+  <meta property="og:site_name" content="Stephen Casella" />
+  <meta property="og:title" content="Blindly searching Gemma 3 1B for steerable internal features" />
+  <meta property="og:description" content="An agent-built unsupervised search recovered parenthesis and quotation state in Gemma 3 1B without labels, and confirmed a layer-12 steering direction on fresh text (Δ 1.49 vs. 0.75 random max) that aligns with Gemma Scope 2 latents." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://casella.dev/blog_gemma_blind_search.html" />
+  <meta property="og:image" content="https://casella.dev/assets/og/blog_gemma_blind_search.png" />
+  <meta property="og:image:secure_url" content="https://casella.dev/assets/og/blog_gemma_blind_search.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Share card for the write-up: A search for internal signals in Gemma, built and tested by agents." />
+  <meta property="article:author" content="Stephen Casella" />
+  <meta property="article:published_time" content="2026-10-23" />
+  <meta property="article:modified_time" content="2026-10-24" />
+  <meta property="article:tag" content="AI agents" />
+  <meta property="article:tag" content="interpretability" />
+  <meta property="article:tag" content="sparse autoencoders" />
+  <meta property="article:tag" content="Gemma" />
+  <meta property="article:tag" content="Gemma Scope 2" />
+  <meta property="article:tag" content="preregistration" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Blindly searching Gemma 3 1B for steerable internal features" />
+  <meta name="twitter:description" content="An agent-built unsupervised search recovered parenthesis and quotation state in Gemma 3 1B without labels, and confirmed a layer-12 steering direction on fresh text (Δ 1.49 vs. 0.75 random max) that aligns with Gemma Scope 2 latents." />
+  <meta name="twitter:image" content="https://casella.dev/assets/og/blog_gemma_blind_search.png" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-2RSWDWW67D"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-2RSWDWW67D');
+  </script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "BlogPosting",
+      "headline": "Blindly searching Gemma 3 1B for steerable internal features",
+      "description": "Can an agent-built unsupervised search pull real, causally steerable features out of Gemma 3 1B without labeling concepts up front? It recovered parenthesis and quotation state, found grammatical directions across layers, and confirmed a layer-12 steering direction (Δ 1.49 vs. 0.75 random max) that matches a blend of Gemma Scope 2 latents.",
+      "url": "https://casella.dev/blog_gemma_blind_search.html",
+      "mainEntityOfPage": "https://casella.dev/blog_gemma_blind_search.html",
+      "image": "https://casella.dev/assets/og/blog_gemma_blind_search.png",
+      "datePublished": "2026-10-23",
+      "dateModified": "2026-10-24",
+      "author": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/",
+        "sameAs": [
+          "https://github.com/scasella",
+          "https://www.linkedin.com/in/stevecasella/"
+        ]
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "keywords": [
+        "mechanistic interpretability",
+        "sparse autoencoders",
+        "Gemma Scope 2",
+        "gemma-3-1b-pt",
+        "ICA",
+        "steering",
+        "preregistration",
+        "random baselines",
+        "AI agents",
+        "Claude Opus 5.5"
+      ],
+      "codeRepository": "https://github.com/scasella/gf-discovery-ext"
+    }
+  </script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:           #fafaf8;
+      --paper:        #ffffff;
+      --fg:           #222;
+      --fg-mute:      #555;
+      --fg-faint:     #8a8a85;
+      --rule:         #e2e2dd;
+      --hi:           #f3f2ec;
+      --link:         #1a5fb4;
+      --link-visited: #5a3aa3;
+      --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 16.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(0,0,0,0.08); color: inherit; }
+
+    .site-header {
+      max-width: 720px; margin: 0 auto; padding: 28px 24px 0;
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 13px; color: var(--fg-mute);
+    }
+    .site-header a {
+      color: var(--fg-mute); text-decoration: none;
+      border-bottom: 1px dotted var(--fg-faint); padding-bottom: 1px;
+    }
+    .site-header a:hover { color: var(--fg); border-bottom-color: var(--fg); }
+
+    article {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 24px 64px;
+    }
+    .meta, .date {
+      color: var(--fg-faint); font-size: 13px;
+      margin-bottom: 8px; text-transform: none; letter-spacing: 0;
+    }
+
+    h1 {
+      font-size: 32px; line-height: 1.22; font-weight: 600;
+      margin: 0 0 10px; letter-spacing: -0.01em; color: #111;
+    }
+    .subtitle {
+      color: var(--fg-mute); font-size: 17px; font-weight: 400;
+      line-height: 1.5; margin: 0 0 24px;
+    }
+    h2 {
+      font-size: 22px; font-weight: 600; line-height: 1.3;
+      margin: 1.9em 0 0.5em; letter-spacing: -0.005em; color: #111;
+    }
+    h3 { font-size: 17px; font-weight: 600; margin: 1.5em 0 0.35em; }
+
+    p { margin: 0 0 0.9em; }
+    ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+    li { margin-bottom: 0.35em; }
+    li::marker { color: var(--fg-faint); }
+
+    a { color: var(--link); text-decoration: underline; text-decoration-color: rgba(26,95,180,0.4); }
+    a:visited { color: var(--link-visited); }
+    a:hover { text-decoration-color: var(--link); }
+
+    code {
+      font-family: var(--font-mono); font-size: 0.85em;
+      background: var(--hi); padding: 1px 5px; border-radius: 3px;
+    }
+    pre {
+      background: var(--hi); padding: 14px 18px; border-radius: 8px;
+      overflow-x: auto; margin: 1em 0; font-size: 13px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+    strong { font-weight: 600; color: var(--fg); }
+    em { font-style: italic; }
+
+    blockquote {
+      margin: 1em 0; padding: 6px 0 6px 18px;
+      border-left: 3px solid var(--rule); color: var(--fg-mute);
+    }
+    blockquote p { font-size: 15.5px; margin: 0; }
+
+    /* Paper links / pill button */
+    .paper-links {
+      display: flex; align-items: center; gap: 0.75rem;
+      margin: 18px 0 8px; flex-wrap: wrap;
+    }
+    .paper-links .btn-pill {
+      font-size: 13px; line-height: 1; color: var(--fg);
+      text-decoration: none; background: var(--paper);
+      border: 1px solid var(--rule); border-radius: 999px;
+      padding: 0.55rem 0.95rem 0.65rem;
+      transition: background 200ms ease;
+    }
+    .paper-links .btn-pill:hover { background: var(--hi); }
+
+    /* TL;DR */
+    .tldr {
+      margin: 1.2em 0 1.6em;
+      padding: 14px 18px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      font-size: 15.5px;
+    }
+    .tldr-label, .tldr .label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .tldr p { font-size: 15.5px; line-height: 1.6; color: var(--fg); margin: 0; }
+    .tldr p + p { margin-top: 0.6em; }
+
+    /* Callout */
+    .callout {
+      margin: 1.5em 0; padding: 14px 18px;
+      background: var(--hi); border-radius: 6px;
+    }
+    .callout-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-mute); margin-bottom: 8px;
+    }
+    .callout p { font-size: 15px; line-height: 1.55; color: var(--fg); margin: 0; }
+
+    /* Stat row */
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0;
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+    @media (min-width: 600px) {
+      .stat-row { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stat {
+      padding: 16px 18px;
+      border-right: 1px solid var(--rule);
+    }
+    .stat:first-child { padding-left: 0; }
+    .stat:last-child { border-right: 0; }
+    @media (max-width: 599px) {
+      .stat:nth-child(2n) { border-right: 0; }
+      .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+    }
+    .stat .k {
+      display: block;
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .stat .v {
+      font-size: 22px; font-weight: 600; color: var(--fg);
+      line-height: 1.1; letter-spacing: -0.01em;
+    }
+    .stat .s {
+      font-size: 12px; color: var(--fg-faint);
+      margin-top: 6px; line-height: 1.4;
+    }
+
+    /* Mode grid */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin: 1.5em 0;
+    }
+    @media (min-width: 600px) { .mode-grid { grid-template-columns: repeat(2, 1fr); } }
+    .mode-card {
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 16px 18px;
+      border: 1px solid var(--rule);
+    }
+    .mode-card .tag {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .mode-card .t {
+      display: block;
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      margin-bottom: 6px; letter-spacing: -0.005em;
+    }
+    .mode-card .desc {
+      font-size: 14px; line-height: 1.5; color: var(--fg-mute);
+    }
+
+    /* Table */
+    .table-wrap { margin: 1.5em 0; }
+    .table-label {
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 10px;
+    }
+    .table-label .id { color: var(--fg); margin-right: 12px; }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 12px 8px 0; text-align: left;
+      border-bottom: 1px solid var(--rule); color: var(--fg);
+    }
+    th {
+      font-weight: 600; color: var(--fg-mute);
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--fg-mute);
+    }
+    td.num { text-align: right; white-space: nowrap; }
+    td.pos { color: var(--fg); }
+    td.neg { color: var(--fg-faint); }
+    tr:last-child td { border-bottom: none; }
+    tr.highlight td { background: var(--hi); }
+    tr.totals td { border-top: 1px solid var(--fg-mute); }
+
+    /* Figure / chart */
+    figure.chart, figure { margin: 1.6em 0; }
+    figure svg, figure.chart svg {
+      display: block; width: 100%; height: auto;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+    }
+    figcaption {
+      font-size: 13px; color: var(--fg-mute);
+      line-height: 1.5; margin-top: 10px;
+    }
+    figcaption strong { color: var(--fg); font-weight: 500; }
+    @media (min-width: 960px) {
+      article > figure.chart, .body-main > figure.chart {
+        width: min(1100px, calc(100vw - 3rem));
+        max-width: none;
+        margin-left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+
+    /* Neg list */
+    .neg-list {
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+    }
+    .neg-list-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin: 14px 0 6px;
+    }
+    .neg-list ul { list-style: none; padding: 0; margin: 0; }
+    .neg-list li {
+      padding: 14px 0; border-bottom: 1px solid var(--rule);
+      font-size: 15px; line-height: 1.6; color: var(--fg-mute);
+      margin-bottom: 0;
+    }
+    .neg-list li:last-child { border-bottom: 0; }
+    .neg-list li strong { color: var(--fg); font-weight: 600; }
+
+    /* Break */
+    .break {
+      display: flex; align-items: center; justify-content: center;
+      margin: 3rem 0 2.5rem;
+      color: var(--fg-faint);
+      font-size: 11px; letter-spacing: 0.6em;
+    }
+
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.8em 0; }
+    .footer { font-size: 12.5px; color: var(--fg-faint); }
+
+    /* Reproducibility panel */
+    table.repro { margin: 1em 0 1.5em; }
+    table.repro th {
+      width: 7.5em; vertical-align: top; text-transform: none; letter-spacing: 0;
+      font-size: 13px; border-bottom: 1px solid var(--rule);
+    }
+    table.repro td { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    table.repro tr:last-child th { border-bottom: none; }
+
+
+    /* Contexts from the data: the token where a direction is strongest */
+    .ctx { font-family: var(--font-mono); font-size: 0.9em; }
+    .ctx b { font-weight: 600; text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+
+    /* Steering dial */
+    .dial { margin: 1.5em 0; border: 1px solid var(--rule); border-radius: 6px; background: var(--paper); }
+    .dial .prompt { margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--rule); font-size: 14px; line-height: 1.6; color: var(--fg-mute); }
+    .dial ol { list-style: none; margin: 0; padding: 0; }
+    .dial li { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 12px; margin: 0; padding: 10px 16px; border-bottom: 1px solid var(--rule); }
+    .dial li:last-child { border-bottom: 0; }
+    .dial .lvl { font-size: 12.5px; color: var(--fg-faint); }
+    .dial .txt { font-family: var(--font-mono); font-size: 13.5px; line-height: 1.6; overflow-wrap: anywhere; }
+    .dial .br { color: var(--link); padding: 0 2px; }
+    @media (max-width: 480px) { .dial li { grid-template-columns: 1fr; gap: 4px; } }
+
+    @media (max-width: 480px) {
+      .site-header { padding: 22px 20px 0; }
+      article { padding: 16px 20px 56px; }
+      h1 { font-size: 28px; }
+      .subtitle { font-size: 16px; }
+      .stat-row { grid-template-columns: 1fr; }
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+    <!-- PANES:HEAD:START -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" />
+  <link rel="preload" href="assets/fonts/readout.woff" as="font" type="font/woff" crossorigin />
+  <link rel="stylesheet" href="panes.css?v=19bf0b83" />
+  <script src="ascii.js?v=6f1f421a" defer></script>
+  <!-- PANES:HEAD:END -->
+</head>
+<body class="pn-body panes-post">
+  <!-- PANES:BAR:START -->
+  <div class="split split--inner">
+    <aside class="side">
+      <div class="side__pin">
+        <figure class="side__art">
+          <pre data-landscape data-rows="22" aria-hidden="true">                                             
+                                             
+                                             
+                                             
+                       ==                    
+                    -======                  
+                 :----=======                
+          ::::::::::----=======              
+   :::::----:::::,,,:::--=================   
+    :::-----:::::,..,,:--==================  
+     :::::::::::::,...,:-===-============    
+       ::::::::::::::,,<b>@</b><b>@</b>------========      
+         ,,,,,,,:::--======----------        
+           ,,,..,,::-======-------           
+             ,,...,:-====------              
+              :::,,,::::---                  
+                 ::::::                      
+                                             
+                                             
+                                             
+                                             
+                                             </pre>
+        </figure>
+        <p class="side__name"><a href="/">Stephen<br> Casella<span class="accent">_</span></a></p>
+        <p class="side__bio">I study open-weight LLMs as compressions of text, code, and biology, and extract latent algorithms, rules, and reusable structures from their internals.</p>
+        <nav class="side__nav" aria-label="Site">
+          <a href="research.html" aria-current="true">research</a>
+          <a href="projects.html">software</a>
+          <a href="/#contact">contact</a>
+        </nav>
+      </div>
+      <div class="side__links">
+        <a class="side__grid" href="blog_diversity.html" title="Pick a random integer between 1 and 100 — Qwen3-30B-A3B-Instruct put &gt;95% of its probability among the 100 candidate integers on 4, 42, and 47." aria-label="Pick a random integer between 1 and 100. Qwen3-30B-A3B-Instruct put more than 95% of its probability among the 100 candidate integers on three numbers: 4, 42, and 47. Read the write-up."><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></a>
+        <a href="https://github.com/scasella" rel="me">github.com/scasella</a>
+        <a href="https://huggingface.co/scasella91" rel="me">huggingface.co/scasella91</a>
+        <a href="https://www.linkedin.com/in/stevecasella/" rel="me">linkedin</a>
+      </div>
+    </aside>
+    <div class="split__main">
+      <p class="pn-status">
+        <a href="/">casella.dev</a>
+        <a href="/#flagships">flagships</a>
+        <a href="research.html">write-ups</a>
+        <a href="/#models">adapters</a>
+        <a href="projects.html">repos</a>
+        <a href="/#flagships">latest 2026-12-04</a>
+      </p>
+  <!-- PANES:BAR:END -->
+  <main class="post-main">
+  <article class="post">
+
+<h1>Blindly searching Gemma 3 1B for steerable internal features</h1>
+<!-- PANES:META:START -->
+    <p class="post-byline">[ <time datetime="2026-10-23">2026-10-23</time> · updated <time datetime="2026-10-24">2026-10-24</time> ] // Gemma 3 1B · agent: Claude Opus 5.5 · Gemma Scope 2 // 10 MIN READ</p>
+  <!-- PANES:META:END -->
+        <p class="subtitle">I wanted to know if an agent-built unsupervised search could pull real, causally steerable features out of Gemma 3 1B without labeling every concept up front. It cleanly recovered parenthesis and quotation state, surfaced grammatical directions across layers, and confirmed a layer-12 steering vector on fresh text that turned out to match a blend of Gemma Scope 2 latents.</p>
+
+        <div class="paper-links">
+          <a href="https://github.com/scasella/gf-discovery-ext" class="btn-pill">GitHub repo</a>
+        </div>
+
+        <div class="tldr">
+          <span class="tldr-label">TL;DR</span>
+          <p>Working with Claude Opus 5.5 agents on my laptop, I built a label-free search over <code>gemma-3-1b-pt</code>'s residual stream (as reconstructed by Gemma Scope 2 sparse autoencoders). Strip away what the current token, document, and position already explain, unmix what's left with ICA, and real internal state pops right out: unsupervised directions separate positions inside vs. outside parentheses (<code>|AUROC| 0.78</code>) and quotations (<code>0.75</code>, with quotation labels held out of all tuning; token-matched null sits near <code>0.52</code>).</p>
+          <p>Even better, one layer-12 direction passed a held-out causal steering test on 200 sites from 1,000 fresh sequences: nudging the residual stream along it lifted its fixed 20-token signature by <strong>Δ 1.49 nats</strong>—more than double the largest shift from 99 random directions in the same subspace (<code>0.75</code>) and well above any of 76 other directions' signatures (<code>0.85</code>). Pushing it makes the model extend a clause with a prepositional phrase or subordinate clause, and checking it against Gemma Scope 2 showed it corresponds to a blend of existing subordinator and preposition latents—confirming the blind search recovers genuine model structure.</p>
+        </div>
+
+        <div class="stat-row">
+          <div class="stat">
+            <span class="k">State recovered blind</span>
+            <div class="v">0.78 / 0.75</div>
+            <div class="s">|AUROC| for paren (L7) and quote (L12, untuned); null ~0.52</div>
+          </div>
+          <div class="stat">
+            <span class="k">Grammar rules verified</span>
+            <div class="v">11 / 14</div>
+            <div class="s">Unsupervised readings confirmed by parse &amp; token rules</div>
+          </div>
+          <div class="stat">
+            <span class="k">Fresh-text steering Δ</span>
+            <div class="v">1.49</div>
+            <div class="s">More than 2× the 99-random-direction max (0.75)</div>
+          </div>
+          <div class="stat">
+            <span class="k">Gemma Scope 2 check</span>
+            <div class="v">Validated</div>
+            <div class="s">Matches a blend of subordinator &amp; preposition latents</div>
+          </div>
+        </div>
+
+        <h2 id="idea">The idea: let the model show what it tracks</h2>
+        <p>As a language model reads a paragraph, its hidden states quietly maintain running state: are we inside parentheses, is a quote still open, has a negation worn off, is the main clause finished? The standard way to inspect those variables is top-down: you pick a concept you already have in mind, label a dataset, and train a probe, or browse an existing sparse autoencoder (SAE) dictionary.</p>
+        <p>I wanted to try the opposite—start blind. Could I point an unsupervised search at <code>gemma-3-1b-pt</code>, give it no concept labels during extraction, and still pull out directions that track interpretable context and causally steer the model on unseen text? I teamed up with Claude Opus 5.5 agents in Claude Code to build and run the pipeline locally on FineWeb (<code>sample-10BT</code>, 256-token sequences split into 1,000-sequence blocks). I steered the research questions and confirmation calls; the agents wrote the scripts, ran the sweeps, froze preregistrations in a hash ledger before confirmation runs, and debugged six bugs along the way via synthetic smoke tests and read-only reviews.</p>
+        <p>The pipeline runs on Gemma Scope 2's SAE reconstructions of the residual stream at layers 7, 12, and 24. The key trick is removing the loud surface variance first so subtle context variables can surface: subtract token-type, document, and position means, whiten with PCA to 64 dimensions, equalize each frequent token type's covariance, re-whiten, and run full-rank ICA (with logcosh and skewness contrasts). No concept labels ever enter extraction.</p>
+
+        <h2 id="known-variables">Recovering parentheses and quotations without labels</h2>
+        <p>Before hunting for anything unfamiliar, a blind search has to prove it can rediscover things we already know the model tracks. I used two built-in sanity checks: parenthesis depth and quotation state. Parenthesis labels helped pick the whitening and screening hyperparameters on a separate calibration block (corpus 13,000–13,999, setting a <code>0.70</code> pass floor). Quotation labels were held completely out of every tuning decision—making quotation state a clean, untuned test.</p>
+        <p>On the discovery block (corpus 1,000–1,999), the frozen unsupervised directions cleared the bar cleanly at layers 7 and 12 (Figure 1). Taking <code>|AUROC| = max(AUROC, 1 &minus; AUROC)</code> to ignore arbitrary ICA sign, the top direction hit <strong>0.779</strong> for parentheses at layer 7, <strong>0.736</strong> for parentheses at layer 12, and <strong>0.747</strong> for untuned quotations at layer 12—far above the token-matched shuffle null (99.9th percentile <code>0.512–0.520</code>).</p>
+
+        <figure class="chart">
+          <svg viewBox="0 0 720 300" role="img" aria-label="Best screened unit per label on the discovery block. Parenthesis at layer 7, 0.779; parenthesis at layer 12, 0.736; quotation at layer 12, 0.747; all above the 0.70 floor. Quotation at layer 24, 0.587, and parenthesis at layer 24, 0.558, fail. The token-matched null's 99.9th percentile is about 0.52.">
+            <text x="14" y="24" fill="#222" font-family="Inter, sans-serif" font-size="13" font-weight="600">Best screened unit per label, |AUROC| on the discovery block</text>
+            <text x="14" y="42" fill="#8a8a85" font-family="Inter, sans-serif" font-size="11">Units are extracted without labels, then scored with them. Bars start at 0.5, chance.</text>
+
+            <line x1="200" y1="62" x2="200" y2="250" stroke="#bbb" stroke-width="1" />
+            <line x1="337" y1="62" x2="337" y2="250" stroke="#e2e2dd" stroke-width="1" stroke-dasharray="2 3" />
+            <line x1="611" y1="62" x2="611" y2="250" stroke="#e2e2dd" stroke-width="1" stroke-dasharray="2 3" />
+
+            <text x="190" y="88" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">paren, layer 7</text>
+            <rect x="200" y="75" width="383" height="18" fill="#1a5fb4" />
+            <text x="590" y="88" fill="#222" font-family="Inter, sans-serif" font-size="11">0.779</text>
+
+            <text x="190" y="123" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">paren, layer 12</text>
+            <rect x="200" y="110" width="324" height="18" fill="#1a5fb4" />
+            <text x="531" y="123" fill="#222" font-family="Inter, sans-serif" font-size="11">0.736</text>
+
+            <text x="190" y="158" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">quote, layer 12 (untuned)</text>
+            <rect x="200" y="145" width="339" height="18" fill="#1a5fb4" />
+            <text x="546" y="158" fill="#222" font-family="Inter, sans-serif" font-size="11">0.747</text>
+
+            <text x="190" y="193" text-anchor="end" fill="#555" font-family="Inter, sans-serif" font-size="12">quote, layer 24</text>
+            <rect x="200" y="180" width="119" height="18" fill="#c9c9c3" />
+            <text x="326" y="193" fill="#555" font-family="Inter, sans-serif" font-size="11">0.587</text>
+
+            <text x="190" y="228" text-anchor="end" fill="#555" font-family="Inter, sans-serif" font-size="12">paren, layer 24</text>
+            <rect x="200" y="215" width="80" height="18" fill="#c9c9c3" />
+            <text x="287" y="228" fill="#555" font-family="Inter, sans-serif" font-size="11">0.558</text>
+
+            <line x1="474" y1="62" x2="474" y2="250" stroke="#222" stroke-width="1.5" stroke-dasharray="5 3" />
+            <line x1="227" y1="62" x2="227" y2="250" stroke="#8a8a85" stroke-width="1.5" stroke-dasharray="1.5 2.5" />
+
+            <text x="200" y="266" text-anchor="middle" fill="#8a8a85" font-family="Inter, sans-serif" font-size="10">0.5</text>
+            <text x="337" y="266" text-anchor="middle" fill="#8a8a85" font-family="Inter, sans-serif" font-size="10">0.6</text>
+            <text x="474" y="266" text-anchor="middle" fill="#8a8a85" font-family="Inter, sans-serif" font-size="10">0.7</text>
+            <text x="611" y="266" text-anchor="middle" fill="#8a8a85" font-family="Inter, sans-serif" font-size="10">0.8</text>
+
+            <line x1="200" y1="286" x2="222" y2="286" stroke="#222" stroke-width="1.5" stroke-dasharray="5 3" />
+            <text x="228" y="290" fill="#555" font-family="Inter, sans-serif" font-size="11">floor, fixed in advance (0.70)</text>
+            <line x1="420" y1="286" x2="442" y2="286" stroke="#8a8a85" stroke-width="1.5" stroke-dasharray="1.5 2.5" />
+            <text x="448" y="290" fill="#555" font-family="Inter, sans-serif" font-size="11">token-matched null, p99.9 (0.512–0.520)</text>
+          </svg>
+          <figcaption><strong>Figure 1.</strong> Best unsupervised logcosh direction per cell on the discovery block (skewness units sit within 0.02). Layer 24 missed the 0.70 floor as expected because even a supervised probe tops out below it there. Source: <code>e63_occurrence_v2.json</code>.</figcaption>
+        </figure>
+
+        <p>Notably, a single blind direction at layers 7 and 12 captures <strong>90–97%</strong> of a held-out supervised probe's excess over chance. It is still a noisy readout rather than a crisp binary switch—50–69% of a parenthesis unit's top-1% positions fall inside parentheses, and nearest-neighbor token identity stays 9–15× chance—but almost all of the linear signal is already sitting along one axis.</p>
+
+        <h2 id="grammar">Grammatical structure across layers</h2>
+        <p>Next I wanted to see what else the search pulled out. Screening yielded 143 directions on the discovery block; filtering out 24 simple surface features (punctuation, brackets, and the like) left 91 unnamed units, and sealed readings of their top-activating contexts named 26 more—many of them surprisingly specific syntactic roles. Twenty-three candidate families replicated cleanly on a fresh block.</p>
+        <p>To check whether those readings were real rather than storytelling, we translated 14 grammatical descriptions into mechanical rules over a spaCy parse or the previous token. Eleven of the 14 held up. In the examples below, the underlined token is where the direction peaks, and the final column shows how often the top 1% of positions satisfy the rule versus the corpus base rate:</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 01</span>Unsupervised grammatical directions verified with parse and token rules</div>
+          <table>
+            <thead>
+              <tr><th>Reading (unit)</th><th>A context from the data</th><th class="num">Rule AUROC</th><th class="num">Top-1% rate (base)</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Right after <em>and</em> / <em>or</em> / <em>but</em> (L7 #37)</td><td><span class="ctx">…actress, comedienne, singer, and <b>model</b>.</span></td><td class="num">0.955</td><td class="num">73% (2.5%)</td></tr>
+              <tr><td>Inside a negation's scope (L12 #39)</td><td><span class="ctx">…but it did not tell <b>me</b> how Intel became…</span></td><td class="num">0.71</td><td class="num">71% (5.0%)</td></tr>
+              <tr><td>Inside a fronted adverbial (L12 #24)</td><td><span class="ctx">↵Through <b>the</b> Site Administrator interface…</span></td><td class="num">0.75</td><td class="num">57% (5.3%)</td></tr>
+              <tr><td>Inside a temporal clause (L7 #38)</td><td><span class="ctx">…bring him back when the doctors <b>clear</b> him.</span></td><td class="num">0.68</td><td class="num">36% (2.9%)</td></tr>
+              <tr><td>Inside the subject, before its verb (L12 #15)</td><td><span class="ctx">…a lot of <b>my</b> mistakes come from…</span></td><td class="num">0.68</td><td class="num">86% (16%)</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <h2 id="steering">Causal steering on fresh text</h2>
+        <p>Finding correlational directions is nice, but I wanted to know if pushing one actually changes what Gemma predicts. For every candidate, we define a label-free <em>signature</em>: the 20 next tokens most over-represented right after its top 1% of activations on the discovery block. During steering, we add <code>c·σ</code> along the direction (scaled to its natural standard deviation, with the main test at <code>c = 2</code>) and measure <strong>Δ</strong>: the mean rise in log-probability (in nats) of those 20 signature tokens over frequency-matched random tokens across 200 sites.</p>
+        <p>To make sure the effect is genuinely specific—not just a generic perturbation—each direction has to clear two hurdles simultaneously: beat all <strong>99 random directions</strong> drawn from the exact same 64-dimensional subspace, and move its own signature more than it moves any of the <strong>76 other screened layer-12 units' signatures</strong>. On two development blocks, both the quotation anchor (Δ <code>0.856</code> and <code>0.873</code>) and one candidate family—<code>logcosh #13</code> and its skewness twin <code>skew #16</code>—passed cleanly.</p>
+        <p>We then froze a single preregistered confirmation test on 200 sites from 1,000 completely untouched sequences (reserve 6,000–6,999), using the exact signature fixed back on the discovery block:</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 02</span>Held-out confirmation: 200 sites from 1,000 fresh sequences, 2σ push</div>
+          <table>
+            <thead>
+              <tr><th>Unit</th><th class="num">Δ</th><th class="num">Random max (99)</th><th class="num">Shuffled max (76)</th><th>Pass</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>Anchor: logcosh #33 (quote)</td><td class="num">0.84</td><td class="num">0.48</td><td class="num">0.51</td><td>yes</td></tr>
+              <tr class="highlight"><td>Primary: logcosh #13</td><td class="num">1.49</td><td class="num">0.75</td><td class="num">0.85</td><td>yes</td></tr>
+              <tr><td>Twin: skew #16</td><td class="num">1.38</td><td class="num">0.72</td><td class="num">1.03</td><td>yes</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p><code>logcosh #13</code> cleared both bars with room to spare: its <strong>Δ 1.49</strong> shift was nearly double the strongest of 99 same-subspace random directions (<code>0.75</code>; their median was around <code>−0.04</code>) and far ahead of the highest shuffled signature (<code>0.85</code>). The effect isn't driven by a handful of quirks either—it was positive on 19 or 20 of the 20 commonest token types at every strength, scaled smoothly with dose (Δ <code>0.28</code>, <code>0.63</code>, <code>1.49</code>, and <code>2.88</code> at <code>0.5</code>, <code>1</code>, <code>2</code>, and <code>4σ</code>), and passed a fourth time on another fresh block later (Δ <code>1.78</code> vs. random max <code>1.14</code>).</p>
+
+        <h3>What logcosh #13 actually does</h3>
+        <p>Looking at what the direction promotes (exploratory analysis on reserve 7,000–7,999) makes its role surprisingly intuitive. Unsteered, it fires right where a clause's core wraps up (<span class="ctx">absorb the <b>material</b> in manageable segments</span>; 28% of following tokens are prepositions vs. 8% at random). Push it by <code>+2σ</code>, and it strongly boosts subordinators and prepositions that tack an adjunct onto the sentence (Figure 2); pull it negative, and the model cuts to a line break.</p>
+
+        <figure class="chart">
+          <svg viewBox="0 0 720 400" role="img" aria-label="The twelve next tokens most promoted by a push of 2 sigma, as fold changes: during 13.7, because 13.5, while 13.0, before 12.5, when 10.7, until 9.9, without 9.8, with 9.4, through 8.7, since 8.7, from 8.3, after 8.2.">
+            <text x="14" y="24" fill="#222" font-family="Inter, sans-serif" font-size="13" font-weight="600">The twelve next tokens a 2σ push raises most</text>
+            <text x="14" y="42" fill="#8a8a85" font-family="Inter, sans-serif" font-size="11">Fold change in probability, exp of the mean change in log-probability over 200 sites.</text>
+
+            <rect x="150" y="54" width="12" height="12" fill="#1a5fb4" />
+            <text x="168" y="64" fill="#555" font-family="Inter, sans-serif" font-size="11">subordinator</text>
+            <rect x="266" y="54" width="12" height="12" fill="#8fb0dc" />
+            <text x="284" y="64" fill="#555" font-family="Inter, sans-serif" font-size="11">preposition</text>
+
+            <line x1="150" y1="76" x2="150" y2="364" stroke="#bbb" stroke-width="1" />
+            <line x1="304" y1="76" x2="304" y2="364" stroke="#e2e2dd" stroke-width="1" stroke-dasharray="2 3" />
+            <line x1="496" y1="76" x2="496" y2="364" stroke="#e2e2dd" stroke-width="1" stroke-dasharray="2 3" />
+
+            <text x="140" y="93" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">during</text>
+            <rect x="150" y="82" width="488" height="14" fill="#8fb0dc" /><text x="644" y="93" fill="#222" font-family="Inter, sans-serif" font-size="11">13.7×</text>
+            <text x="140" y="117" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">because</text>
+            <rect x="150" y="106" width="481" height="14" fill="#1a5fb4" /><text x="637" y="117" fill="#222" font-family="Inter, sans-serif" font-size="11">13.5×</text>
+            <text x="140" y="141" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">while</text>
+            <rect x="150" y="130" width="462" height="14" fill="#1a5fb4" /><text x="618" y="141" fill="#222" font-family="Inter, sans-serif" font-size="11">13.0×</text>
+            <text x="140" y="165" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">before</text>
+            <rect x="150" y="154" width="442" height="14" fill="#1a5fb4" /><text x="598" y="165" fill="#222" font-family="Inter, sans-serif" font-size="11">12.5×</text>
+            <text x="140" y="189" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">when</text>
+            <rect x="150" y="178" width="373" height="14" fill="#1a5fb4" /><text x="529" y="189" fill="#222" font-family="Inter, sans-serif" font-size="11">10.7×</text>
+            <text x="140" y="213" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">until</text>
+            <rect x="150" y="202" width="342" height="14" fill="#1a5fb4" /><text x="498" y="213" fill="#222" font-family="Inter, sans-serif" font-size="11">9.9×</text>
+            <text x="140" y="237" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">without</text>
+            <rect x="150" y="226" width="338" height="14" fill="#8fb0dc" /><text x="494" y="237" fill="#222" font-family="Inter, sans-serif" font-size="11">9.8×</text>
+            <text x="140" y="261" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">with</text>
+            <rect x="150" y="250" width="323" height="14" fill="#8fb0dc" /><text x="479" y="261" fill="#222" font-family="Inter, sans-serif" font-size="11">9.4×</text>
+            <text x="140" y="285" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">through</text>
+            <rect x="150" y="274" width="296" height="14" fill="#8fb0dc" /><text x="452" y="285" fill="#222" font-family="Inter, sans-serif" font-size="11">8.7×</text>
+            <text x="140" y="309" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">since</text>
+            <rect x="150" y="298" width="296" height="14" fill="#1a5fb4" /><text x="452" y="309" fill="#222" font-family="Inter, sans-serif" font-size="11">8.7×</text>
+            <text x="140" y="333" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">from</text>
+            <rect x="150" y="322" width="281" height="14" fill="#8fb0dc" /><text x="437" y="333" fill="#222" font-family="Inter, sans-serif" font-size="11">8.3×</text>
+            <text x="140" y="357" text-anchor="end" fill="#222" font-family="Inter, sans-serif" font-size="12">after</text>
+            <rect x="150" y="346" width="277" height="14" fill="#1a5fb4" /><text x="433" y="357" fill="#222" font-family="Inter, sans-serif" font-size="11">8.2×</text>
+
+            <text x="150" y="382" text-anchor="middle" fill="#8a8a85" font-family="Inter, sans-serif" font-size="10">1×</text>
+            <text x="304" y="382" text-anchor="middle" fill="#8a8a85" font-family="Inter, sans-serif" font-size="10">5×</text>
+            <text x="496" y="382" text-anchor="middle" fill="#8a8a85" font-family="Inter, sans-serif" font-size="10">10×</text>
+          </svg>
+          <figcaption><strong>Figure 2.</strong> Next tokens most promoted by a +2σ push along <code>logcosh #13</code> (reserve 7,000–7,999). Pulling in the opposite direction (−2σ) lifts line breaks most. Source: <code>e66_describe.json</code>.</figcaption>
+        </figure>
+
+        <p>You can feel the dial directly on a real passage. Push positive and Gemma keeps chaining clauses together; pull hard negative and it wraps the sentence up immediately:</p>
+        <div class="dial">
+          <p class="prompt">A web page on animal models in cancer research. After a section headed <em>Mouse Cancer Models</em>, the passage stops at <span class="ctx">|Rat Cancer Models↵Rats, another rodent species like mice</span></p>
+          <ol>
+            <li><span class="lvl">−4σ</span><span class="txt">, are used to study cancer.<span class="br">↵</span>|Mouse Cancer Models<span class="br">↵</span>Cancer cells are the most common cancer model.<span class="br">↵</span>|</span></li>
+            <li><span class="lvl">unsteered</span><span class="txt">, are also used in cancer research.<span class="br">↵</span>|Dog Cancer Models<span class="br">↵</span>Dogs are another species that have been used in cancer</span></li>
+            <li><span class="lvl">+2σ</span><span class="txt">, are used in a variety of research projects, including to study the effects of environmental toxins, to test the safety of</span></li>
+            <li><span class="lvl">+4σ</span><span class="txt">, are for a lot of reasons, but for the sake of this article, because it’s because of the cancer</span></li>
+          </ol>
+        </div>
+
+        <h2 id="gemma-scope">Checking against Gemma Scope 2</h2>
+        <p>Once <code>logcosh #13</code> passed steering, the obvious question was whether we had stumbled onto something new or rediscovered something already inside Google DeepMind's Gemma Scope 2 dictionaries. Checking 16 Gemma Scope 2 SAEs, three existing latents met our coverage bar (decoder <code>|cos| ≥ 0.7</code> plus at least 30% of their top-200 contexts followed by a preposition, subordinator, or temporal word)—including layer-12 latent <code>#11562</code> (<code>|cos| 0.735</code>, <code>48.5%</code> share). Yet no single latent tracks our direction tightly (best activation correlation is <code>0.40</code>): the SAEs split subordinator and preposition behavior across separate latents, whereas our blind search merged them into one unified clause-extension axis.</p>
+        <p>So <code>logcosh #13</code> isn't an undiscovered variable—it's a blend of real latents the SAE already encodes. Still, I count that as a strong validation of the search itself. Because we ran on SAE reconstructions, landing on a blend of SAE features was always likely; what was <em>not</em> guaranteed was that an unsupervised pipeline told nothing about clauses or prepositions would isolate a single direction, beat strict causal controls on untouched text, and line up directly with Gemma Scope 2's own grammatical latents. Before trusting a blind search to find unknowns, you want it to nail known structure—and here it recovered parenthesis state, untuned quotation state, verifiable grammar features, and a causally active clause-extension axis.</p>
+
+        <h2 id="same-subspace">One sharp takeaway: always test in the same subspace</h2>
+        <p>If there is one methodological habit I'm taking away from this project, it's never to trust an interpretability screen until you rerun it on random directions drawn from the <em>exact same subspace</em>. Comparing against full-space isotropic random vectors makes almost any structured direction look wildly significant. Across this project, five separate screens looked impressive on paper—including decoder cosines of <code>0.71–0.74</code> (inside the same-subspace 99.9th percentile of <code>0.74–0.85</code>), an error-space persistence check that <code>71</code> of <code>100</code> random directions also passed, and a shared-context check that <code>19</code> of <code>40</code> random layer-12 directions cleared. Only the same-subspace steering test separated genuine causal signal from geometry artifacts, which is why <code>logcosh #13</code> doubling the 99-direction random max (<code>1.49</code> vs. <code>0.75</code>) actually means something.</p>
+
+        <h2 id="limits">Where this stops</h2>
+        <p>A few grounded boundaries keep this result in perspective. The full end-to-end loop only passed at layer 12 of one 1B model (layer 7 recovered grammar and parentheses cleanly, but its steering anchor failed; layer 24 missed the 0.70 floor). In addition, <code>logcosh #13</code> was selected after two passes on the redesigned steering rig, and its adjunct-continuation label is an exploratory reading after confirmation. Finally, the pipeline can confirm that a direction is covered by an SAE, not yet certify that a direction is genuinely <em>uncovered</em>: exploratory runs outside the SAE subspace (error space and the raw residual stream) did not turn up a clear signal beyond matched nulls, and a knockout control for certifying novelty remains open work. Full controls, preregistrations, ablations, and failure logs are documented in the <a href="https://github.com/scasella/gf-discovery-ext">repository</a> (see <a href="https://github.com/scasella/gf-discovery-ext/blob/e723a7f7d18391efa5b86eb80ac43b5177913e1f/SUMMARY.md"><code>SUMMARY.md</code></a> and <a href="https://github.com/scasella/gf-discovery-ext/blob/e723a7f7d18391efa5b86eb80ac43b5177913e1f/REPORT.md"><code>REPORT.md</code></a>).</p>
+
+        <h2 id="related-work">Related work</h2>
+        <ul>
+          <li><strong>Gemma Scope 2.</strong> <a href="https://storage.googleapis.com/deepmind-media/DeepMind.com/Blog/gemma-scope-2-helping-the-ai-safety-community-deepen-understanding-of-complex-language-model-behavior/Gemma_Scope_2_Technical_Paper.pdf">McDougall et al. (2025)</a> released the open Gemma 3 SAEs used throughout this project.</li>
+          <li><strong>Feature absorption.</strong> <a href="https://arxiv.org/abs/2409.14507">Chanin et al. (NeurIPS 2025)</a> show how hierarchical features can split or absorb across SAE latents, echoing the split between subordinator and preposition latents seen here.</li>
+          <li><strong>SAE dark matter.</strong> <a href="https://arxiv.org/abs/2410.14670">Engels, Riggs, and Tegmark (TMLR 2025)</a> study linearly predictable structure in SAE reconstruction error.</li>
+          <li><strong>Non-atomic SAE latents.</strong> <a href="https://arxiv.org/abs/2502.04878">Leask et al. (ICLR 2025)</a> and <a href="https://www.lesswrong.com/posts/TMAmHh4DdMr4nCSr5/showing-sae-latents-are-not-atomic-using-meta-saes">Bussmann et al. (2024)</a> show that SAE latents are neither canonical nor atomic, matching why a single blind direction blended multiple latents.</li>
+          <li><strong>SAE reconstructions and steering.</strong> <a href="https://proceedings.mlr.press/v267/kharlapenko25a.html">Kharlapenko et al. (ICML 2025)</a> examine how passing steering vectors through SAEs alters their behavioral effect.</li>
+        </ul>
+
+        <h2 id="reproducibility">Reproducibility</h2>
+        <table class="repro">
+          <tbody>
+            <tr><th scope="row">Model &amp; SAEs</th><td><code>google/gemma-3-1b-pt</code> (bf16) and Gemma Scope 2 (<code>google/gemma-scope-2-1b-pt</code>, <code>resid_post_all</code> 16k larger-L0 at layers 7, 12, 24; 16 dictionaries checked for coverage). Built with Claude Opus 5.5 agents on an M4 Pro MacBook Pro (24 GB, MPS; torch 2.14.1, transformers 5.19.0).</td></tr>
+            <tr><th scope="row">Data</th><td>FineWeb <code>sample-10BT</code> (256-token sequences): calibration 13,000–13,999, discovery 1,000–1,999, confirmation reserve 6,000–6,999, description reserve 7,000–7,999.</td></tr>
+            <tr><th scope="row">Confirmation</th><td>One preregistered test at 2σ over 200 sites against 99 same-subspace random directions and 76 shuffled signatures (<a href="https://github.com/scasella/gf-discovery-ext/blob/472e9909aec40fdc1159b93f8cee7dac8905396a/PREREG_occurrence_v2_confirm.md">preregistration</a>, <a href="https://github.com/scasella/gf-discovery-ext/blob/472e9909aec40fdc1159b93f8cee7dac8905396a/results/e66_confirm.json"><code>e66_confirm.json</code></a>).</td></tr>
+            <tr><th scope="row">Code &amp; record</th><td><a href="https://github.com/scasella/gf-discovery-ext/tree/472e9909aec40fdc1159b93f8cee7dac8905396a">scasella/gf-discovery-ext @ 472e990</a> (MIT): scripts, 155-entry hash ledger (<code>tools/verify_hashes.py</code>), result JSONs, <a href="https://github.com/scasella/gf-discovery-ext/blob/e723a7f7d18391efa5b86eb80ac43b5177913e1f/SUMMARY.md"><code>SUMMARY.md</code></a>, and <a href="https://github.com/scasella/gf-discovery-ext/blob/e723a7f7d18391efa5b86eb80ac43b5177913e1f/REPORT.md"><code>REPORT.md</code></a>.</td></tr>
+          </tbody>
+        </table>
+
+
+            <!-- PANES:NEXT:START -->
+    <nav class="post-next" aria-label="More research">
+      <a href="blog_fact_probe.html"><span>next →</span><span>Reading factual accuracy from Llama 3.1 8B’s layer-19 activations</span></a>
+      <a class="post-next__all" href="research.html">← all research</a>
+    </nav>
+  <!-- PANES:NEXT:END -->
+  </article>
+  </main>
+  <!-- PANES:FOOT:START -->
+    <footer class="pn-foot">
+      <p>Personal projects. Not affiliated with or endorsed by my employer. No employer data, infrastructure, or confidential information used.</p>
+    </footer>
+    </div>
+  </div>
+  <!-- PANES:FOOT:END -->
+</body>
+</html>

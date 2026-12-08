@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Reading factual accuracy from Llama 3.1 8B’s layer-19 activations | Stephen Casella</title>
+  <meta name="description" content="A linear probe on Llama 3.1 8B’s layer-19 activations ranks 742 held-out FActScore biography claims at 0.802 AUROC—far ahead of stated confidence (0.541) and single-claim P(True) (0.735). Combining the probe with P(True) lifts within-biography AUROC to 0.745, and decomposing layer 19 reveals that attention heads carry 79% of its direct net separation." />
+  <meta name="author" content="Stephen Casella" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#17160c" />
+  <link rel="canonical" href="https://casella.dev/blog_fact_probe.html" />
+  <meta property="og:site_name" content="Stephen Casella" />
+  <meta property="og:title" content="Reading factual accuracy from Llama 3.1 8B’s layer-19 activations" />
+  <meta property="og:description" content="A linear probe on Llama 3.1 8B’s layer-19 activations reaches 0.802 AUROC on 742 held-out biography claims, pairs with P(True) to hit 0.745 within biographies across all 157 people, survives position controls, and draws 79% of its direct net separation from attention heads." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://casella.dev/blog_fact_probe.html" />
+  <meta property="og:image" content="https://casella.dev/assets/og/blog_fact_probe.png" />
+  <meta property="og:image:secure_url" content="https://casella.dev/assets/og/blog_fact_probe.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Share card for the write-up: What Llama’s internal signals reveal about factual accuracy." />
+  <meta property="article:author" content="Stephen Casella" />
+  <meta property="article:published_time" content="2026-10-18" />
+  <meta property="article:modified_time" content="2026-10-24" />
+  <meta property="article:tag" content="interpretability" />
+  <meta property="article:tag" content="probing" />
+  <meta property="article:tag" content="Llama 3.1 8B" />
+  <meta property="article:tag" content="FActScore" />
+  <meta property="article:tag" content="calibration" />
+  <meta property="article:tag" content="preregistration" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Reading factual accuracy from Llama 3.1 8B’s layer-19 activations" />
+  <meta name="twitter:description" content="A linear probe on Llama 3.1 8B’s layer-19 activations reaches 0.802 AUROC on 742 held-out biography claims, pairs with P(True) to hit 0.745 within biographies across all 157 people, survives position controls, and draws 79% of its direct net separation from attention heads." />
+  <meta name="twitter:image" content="https://casella.dev/assets/og/blog_fact_probe.png" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-2RSWDWW67D"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-2RSWDWW67D');
+  </script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "BlogPosting",
+      "headline": "Reading factual accuracy from Llama 3.1 8B’s layer-19 activations",
+      "description": "A linear probe on Llama 3.1 8B’s layer-19 activations ranks 742 held-out FActScore biography claims at 0.802 AUROC—far ahead of stated confidence (0.541) and single-claim P(True) (0.735). Combining the probe with P(True) lifts within-biography AUROC to 0.745, and decomposing layer 19 reveals that attention heads carry 79% of its direct net separation.",
+      "url": "https://casella.dev/blog_fact_probe.html",
+      "mainEntityOfPage": "https://casella.dev/blog_fact_probe.html",
+      "image": "https://casella.dev/assets/og/blog_fact_probe.png",
+      "datePublished": "2026-10-18",
+      "dateModified": "2026-10-24",
+      "author": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/",
+        "sameAs": [
+          "https://github.com/scasella",
+          "https://www.linkedin.com/in/stevecasella/"
+        ]
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "keywords": [
+        "linear probe",
+        "activation probe",
+        "claim correctness",
+        "FActScore",
+        "P(True)",
+        "stated confidence",
+        "subject popularity",
+        "sentence position",
+        "Llama 3.1 8B Instruct",
+        "direct-effect decomposition",
+        "attention heads",
+        "MLP neurons",
+        "mean ablation",
+        "preregistration",
+        "interpretability"
+      ],
+      "codeRepository": "https://github.com/scasella/activation-probes-claim-correctness"
+    }
+  </script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:           #fafaf8;
+      --paper:        #ffffff;
+      --fg:           #222;
+      --fg-mute:      #555;
+      --fg-faint:     #8a8a85;
+      --rule:         #e2e2dd;
+      --hi:           #f3f2ec;
+      --link:         #1a5fb4;
+      --link-visited: #5a3aa3;
+      --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 16.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(0,0,0,0.08); color: inherit; }
+
+    .site-header {
+      max-width: 720px; margin: 0 auto; padding: 28px 24px 0;
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 13px; color: var(--fg-mute);
+    }
+    .site-header a {
+      color: var(--fg-mute); text-decoration: none;
+      border-bottom: 1px dotted var(--fg-faint); padding-bottom: 1px;
+    }
+    .site-header a:hover { color: var(--fg); border-bottom-color: var(--fg); }
+
+    article {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 24px 64px;
+    }
+    .meta, .date {
+      color: var(--fg-faint); font-size: 13px;
+      margin-bottom: 8px; text-transform: none; letter-spacing: 0;
+    }
+
+    h1 {
+      font-size: 32px; line-height: 1.22; font-weight: 600;
+      margin: 0 0 10px; letter-spacing: -0.01em; color: #111;
+    }
+    .subtitle {
+      color: var(--fg-mute); font-size: 17px; font-weight: 400;
+      line-height: 1.5; margin: 0 0 24px;
+    }
+    h2 {
+      font-size: 22px; font-weight: 600; line-height: 1.3;
+      margin: 1.9em 0 0.5em; letter-spacing: -0.005em; color: #111;
+    }
+    h3 { font-size: 17px; font-weight: 600; margin: 1.5em 0 0.35em; }
+
+    p { margin: 0 0 0.9em; }
+    ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+    li { margin-bottom: 0.35em; }
+    li::marker { color: var(--fg-faint); }
+
+    a { color: var(--link); text-decoration: underline; text-decoration-color: rgba(26,95,180,0.4); }
+    a:visited { color: var(--link-visited); }
+    a:hover { text-decoration-color: var(--link); }
+
+    code {
+      font-family: var(--font-mono); font-size: 0.85em;
+      background: var(--hi); padding: 1px 5px; border-radius: 3px;
+    }
+    pre {
+      background: var(--hi); padding: 14px 18px; border-radius: 8px;
+      overflow-x: auto; margin: 1em 0; font-size: 13px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+    strong { font-weight: 600; color: var(--fg); }
+    em { font-style: italic; }
+
+    blockquote {
+      margin: 1em 0; padding: 6px 0 6px 18px;
+      border-left: 3px solid var(--rule); color: var(--fg-mute);
+    }
+    blockquote p { font-size: 15.5px; margin: 0; }
+
+    /* Paper links / pill button */
+    .paper-links {
+      display: flex; align-items: center; gap: 0.75rem;
+      margin: 18px 0 8px; flex-wrap: wrap;
+    }
+    .paper-links .btn-pill {
+      font-size: 13px; line-height: 1; color: var(--fg);
+      text-decoration: none; background: var(--paper);
+      border: 1px solid var(--rule); border-radius: 999px;
+      padding: 0.55rem 0.95rem 0.65rem;
+      transition: background 200ms ease;
+    }
+    .paper-links .btn-pill:hover { background: var(--hi); }
+
+    /* TL;DR */
+    .tldr {
+      margin: 1.2em 0 1.6em;
+      padding: 14px 18px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      font-size: 15.5px;
+    }
+    .tldr-label, .tldr .label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .tldr p { font-size: 15.5px; line-height: 1.6; color: var(--fg); margin: 0; }
+    .tldr p + p { margin-top: 0.6em; }
+
+    /* Callout */
+    .callout {
+      margin: 1.5em 0; padding: 14px 18px;
+      background: var(--hi); border-radius: 6px;
+    }
+    .callout-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-mute); margin-bottom: 8px;
+    }
+    .callout p { font-size: 15px; line-height: 1.55; color: var(--fg); margin: 0; }
+
+    /* Stat row */
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0;
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+    @media (min-width: 600px) {
+      .stat-row { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stat {
+      padding: 16px 18px;
+      border-right: 1px solid var(--rule);
+    }
+    .stat:first-child { padding-left: 0; }
+    .stat:last-child { border-right: 0; }
+    @media (max-width: 599px) {
+      .stat:nth-child(2n) { border-right: 0; }
+      .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+    }
+    .stat .k {
+      display: block;
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .stat .v {
+      font-size: 22px; font-weight: 600; color: var(--fg);
+      line-height: 1.1; letter-spacing: -0.01em;
+    }
+    .stat .s {
+      font-size: 12px; color: var(--fg-faint);
+      margin-top: 6px; line-height: 1.4;
+    }
+
+    /* Mode grid */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin: 1.5em 0;
+    }
+    @media (min-width: 600px) { .mode-grid { grid-template-columns: repeat(2, 1fr); } }
+    .mode-card {
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 16px 18px;
+      border: 1px solid var(--rule);
+    }
+    .mode-card .tag {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .mode-card .t {
+      display: block;
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      margin-bottom: 6px; letter-spacing: -0.005em;
+    }
+    .mode-card .desc {
+      font-size: 14px; line-height: 1.5; color: var(--fg-mute);
+    }
+
+    /* Table */
+    .table-wrap { margin: 1.5em 0; }
+    .table-label {
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 10px;
+    }
+    .table-label .id { color: var(--fg); margin-right: 12px; }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 12px 8px 0; text-align: left;
+      border-bottom: 1px solid var(--rule); color: var(--fg);
+    }
+    th {
+      font-weight: 600; color: var(--fg-mute);
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--fg-mute);
+    }
+    td.num { text-align: right; white-space: nowrap; }
+    td.pos { color: var(--fg); }
+    td.neg { color: var(--fg-faint); }
+    tr:last-child td { border-bottom: none; }
+    tr.highlight td { background: var(--hi); }
+    tr.totals td { border-top: 1px solid var(--fg-mute); }
+
+    /* Figure / chart */
+    figure.chart, figure { margin: 1.6em 0; }
+    figure svg, figure.chart svg {
+      display: block; width: 100%; height: auto;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+    }
+    figcaption {
+      font-size: 13px; color: var(--fg-mute);
+      line-height: 1.5; margin-top: 10px;
+    }
+    figcaption strong { color: var(--fg); font-weight: 500; }
+    @media (min-width: 960px) {
+      article > figure.chart, .body-main > figure.chart {
+        width: min(1100px, calc(100vw - 3rem));
+        max-width: none;
+        margin-left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+
+    /* Neg list */
+    .neg-list {
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+    }
+    .neg-list-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin: 14px 0 6px;
+    }
+    .neg-list ul { list-style: none; padding: 0; margin: 0; }
+    .neg-list li {
+      padding: 14px 0; border-bottom: 1px solid var(--rule);
+      font-size: 15px; line-height: 1.6; color: var(--fg-mute);
+      margin-bottom: 0;
+    }
+    .neg-list li:last-child { border-bottom: 0; }
+    .neg-list li strong { color: var(--fg); font-weight: 600; }
+
+    /* Break */
+    .break {
+      display: flex; align-items: center; justify-content: center;
+      margin: 3rem 0 2.5rem;
+      color: var(--fg-faint);
+      font-size: 11px; letter-spacing: 0.6em;
+    }
+
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.8em 0; }
+    .footer { font-size: 12.5px; color: var(--fg-faint); }
+
+    /* Reproducibility panel */
+    table.repro { margin: 1em 0 1.5em; }
+    table.repro th {
+      width: 7.5em; vertical-align: top; text-transform: none; letter-spacing: 0;
+      font-size: 13px; border-bottom: 1px solid var(--rule);
+    }
+    table.repro td { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    table.repro tr:last-child th { border-bottom: none; }
+
+    @media (max-width: 480px) {
+      .site-header { padding: 22px 20px 0; }
+      article { padding: 16px 20px 56px; }
+      h1 { font-size: 28px; }
+      .subtitle { font-size: 16px; }
+      .stat-row { grid-template-columns: 1fr; }
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+    <!-- PANES:HEAD:START -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" />
+  <link rel="preload" href="assets/fonts/readout.woff" as="font" type="font/woff" crossorigin />
+  <link rel="stylesheet" href="panes.css?v=19bf0b83" />
+  <script src="ascii.js?v=6f1f421a" defer></script>
+  <!-- PANES:HEAD:END -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400..650;1,8..60,400..500&display=swap" />
+  <link rel="stylesheet" href="explorer/fact-probe/embed/embed.css?v=c6f739a8" />
+  <style>details.fx-numbers { margin: 0 0 24px; } details.fx-numbers > summary { cursor: pointer; font-size: 13px; color: var(--pn-quiet); } details.fx-numbers[open] > summary { margin-bottom: 4px; }</style>
+  <noscript><style>[data-fx] { display: none !important; }</style></noscript>
+  <script defer src="explorer/fact-probe/embed/embed.js?v=ef492aba"></script>
+</head>
+<body class="pn-body panes-post">
+  <!-- PANES:BAR:START -->
+  <div class="split split--inner">
+    <aside class="side">
+      <div class="side__pin">
+        <figure class="side__art">
+          <pre data-landscape data-rows="22" aria-hidden="true">                                             
+                                             
+                                             
+                                             
+                       ==                    
+                    -======                  
+                 :----=======                
+          ::::::::::----=======              
+   :::::----:::::,,,:::--=================   
+    :::-----:::::,..,,:--==================  
+     :::::::::::::,...,:-===-============    
+       ::::::::::::::,,<b>@</b><b>@</b>------========      
+         ,,,,,,,:::--======----------        
+           ,,,..,,::-======-------           
+             ,,...,:-====------              
+              :::,,,::::---                  
+                 ::::::                      
+                                             
+                                             
+                                             
+                                             
+                                             </pre>
+        </figure>
+        <p class="side__name"><a href="/">Stephen<br> Casella<span class="accent">_</span></a></p>
+        <p class="side__bio">I study open-weight LLMs as compressions of text, code, and biology, and extract latent algorithms, rules, and reusable structures from their internals.</p>
+        <nav class="side__nav" aria-label="Site">
+          <a href="research.html" aria-current="true">research</a>
+          <a href="projects.html">software</a>
+          <a href="/#contact">contact</a>
+        </nav>
+      </div>
+      <div class="side__links">
+        <a class="side__grid" href="blog_diversity.html" title="Pick a random integer between 1 and 100 — Qwen3-30B-A3B-Instruct put &gt;95% of its probability among the 100 candidate integers on 4, 42, and 47." aria-label="Pick a random integer between 1 and 100. Qwen3-30B-A3B-Instruct put more than 95% of its probability among the 100 candidate integers on three numbers: 4, 42, and 47. Read the write-up."><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></a>
+        <a href="https://github.com/scasella" rel="me">github.com/scasella</a>
+        <a href="https://huggingface.co/scasella91" rel="me">huggingface.co/scasella91</a>
+        <a href="https://www.linkedin.com/in/stevecasella/" rel="me">linkedin</a>
+      </div>
+    </aside>
+    <div class="split__main">
+      <p class="pn-status">
+        <a href="/">casella.dev</a>
+        <a href="/#flagships">flagships</a>
+        <a href="research.html">write-ups</a>
+        <a href="/#models">adapters</a>
+        <a href="projects.html">repos</a>
+        <a href="/#flagships">latest 2026-12-04</a>
+      </p>
+  <!-- PANES:BAR:END -->
+  <main class="post-main">
+  <article class="post">
+<h1>Reading factual accuracy from Llama 3.1 8B’s layer-19 activations</h1>
+<!-- PANES:META:START -->
+    <p class="post-byline">[ <time datetime="2026-10-18">2026-10-18</time> · updated <time datetime="2026-10-24">2026-10-24</time> ] // Llama 3.1 8B · agent: Claude Opus 5.5 // 16 MIN READ</p>
+  <!-- PANES:META:END -->
+        <p class="subtitle">Ask Llama 3.1 8B how likely each claim in a biography is to be true, and it stamps 1.0 on 650 of 742 claims—even though human annotators marked 192 of those 650 unsupported. Yet a simple linear probe on its layer-19 residual stream ranks those same claims at 0.802 AUROC. I wanted to see what that probe is actually reading, whether it adds to P(True), and which heads and neurons write it.</p>
+        <div class="paper-links" id="explorer">
+          <a href="explorer/fact-probe/" class="btn-pill">Open the interactive explorer</a>
+          <a href="blog_interp.html" class="btn-pill">Initial study (April)</a>
+          <a href="https://github.com/scasella/activation-probes-claim-correctness" class="btn-pill">GitHub repo</a>
+        </div>
+        <div class="tldr">
+          <span class="tldr-label">TL;DR</span>
+          <p>On 742 human-labeled biography claims from 24 held-out people (FActScore), a linear probe on Llama 3.1 8B Instruct’s layer-19 activations reaches <strong>0.802 AUROC</strong>—crushing stated confidence (<strong>0.541</strong>) and beating single-claim <strong>P(True)</strong> (<strong>0.735</strong>). Holding subject fame fixed by comparing claims within each biography across all 157 biographies (five-fold cross-fit), the probe keeps a real claim-level signal even after stripping out sentence-position and year cues (<strong>0.645</strong>, clearing the 0.60 bar).</p>
+          <p>Better yet, the probe and P(True) catch partly different mistakes (correlation just 0.35 on the test split): stacking them lifts within-biography AUROC across all 157 biographies to <strong>0.745</strong> (exploratory), beating either signal alone (<strong>0.689</strong> for the probe, <strong>0.660</strong> for P(True)). Opening up layer 19 with an exact additive decomposition reveals that <strong>attention heads carry 79%</strong> of the direct net separation, while 286,720 MLP neurons pull hard in both directions and mostly cancel out, leaving a distributed 21%. Full interactive panels, ablations, and blind neuron ratings live in the <a href="explorer/fact-probe/">explorer</a>.</p>
+        </div>
+        <div class="stat-row">
+          <div class="stat">
+            <span class="k">Layer-19 probe</span>
+            <div class="v">0.802</div>
+            <div class="s">AUROC on 742 held-out claims (stated 0.541, P(True) 0.735, pageviews 0.740)</div>
+          </div>
+          <div class="stat">
+            <span class="k">Position removed</span>
+            <div class="v">0.645</div>
+            <div class="s">Within-biography AUROC across all 157 bios after removing position &amp; year cues</div>
+          </div>
+          <div class="stat">
+            <span class="k">Probe + P(True)</span>
+            <div class="v">0.745</div>
+            <div class="s">Within-biography AUROC across all 157 bios (exploratory; probe alone 0.689)</div>
+          </div>
+          <div class="stat">
+            <span class="k">Attention heads</span>
+            <div class="v">79%</div>
+            <div class="s">Share of direct net separation into layer 19 (MLP neurons: 21%)</div>
+          </div>
+        </div>
+
+        <h2 id="setup">The setup: 4,886 biography claims and four baselines</h2>
+        <p>This is a follow-up to my <a href="blog_interp.html">April probe study</a>, using <a href="https://arxiv.org/abs/2305.14251">FActScore</a> (Min et al., 2023): 157 ChatGPT-written biographies broken into 4,886 atomic facts (after dropping 540 marked irrelevant), each labeled supported or unsupported by human annotators. For every fact, I run Llama 3.1 8B Instruct over the biography and mean-pool its layer-19 residual stream across that fact’s source sentence. The probe is a plain L2 logistic regression (<code>C = 0.01</code>) trained on 133 biographies (109 train, 24 validation) and evaluated once on 24 held-out biographies—742 claims, 233 of them wrong.</p>
+        <p>To see how much the activations really tell us, I compared the probe against four baselines:</p>
+        <ul>
+          <li><strong>Stated confidence (Llama-as-verifier).</strong> Show Llama the biography and up to 20 facts at a time and ask it to output a probability that each claim is true.</li>
+          <li><strong>Single-claim P(True).</strong> A cleaner behavioral readout: show Llama one claim at a time with the subject named, and take the logit gap between “True” and “False” on its first answer token.</li>
+          <li><strong>Wikipedia pageviews and sentence position.</strong> Two model-free shortcuts: subject fame (pageviews) and how early a sentence appears in the biography.</li>
+        </ul>
+        <p>Every score below is AUROC (0.5 is chance; brackets are 95% bootstrap intervals over claims or whole biographies as noted), and within-biography AUROC compares only claims about the same person. For context, <a href="https://doi.org/10.18653/v1/2025.findings-emnlp.880">Han et al. (2025)</a> probed Llama 3.1 8B trained on LongFact and reached 0.698 AUROC on these ChatGPT FActScore claims; my 0.802 probe is trained in-domain on FActScore itself, so the interesting contribution here is the head-to-head baselines, the probe–P(True) stack, and the layer-19 anatomy.</p>
+
+        <h2 id="stated">A linear probe crushes stated confidence and beats P(True)</h2>
+        <div class="fx" data-fx data-fx-build="c545644ee271">
+<div class="panel scoreboard">
+    <div class="chart" id="scoreboard" role="img" aria-label="AUROC of each signal on the 742 test claims"></div>
+    <p class="caption">All four scores rank the same 742 claims from 24 biographies held out from probe training; intervals resample claims. With only 24 biographies, resampling whole biographies gives the probe a wider [0.748, 0.848]. Probe + P(True) is exploratory.</p>
+  </div>
+<p class="fx-wait">Loading the interactive figure…</p>
+<p class="fx-fail caption">This interactive figure could not load. The same view is in the <a href="explorer/fact-probe/">explorer</a>.</p>
+</div>
+<details class="fx-numbers" open>
+<summary>Table 01 as numbers</summary>
+<div class="table-wrap">
+          <div class="table-label"><span class="id">Table 01</span>Test split: 742 claims from 24 held-out biographies</div>
+          <table>
+            <thead>
+              <tr><th>Signal</th><th class="num">AUROC (claims resampled)</th><th class="num">Within biography (biographies resampled)</th></tr>
+            </thead>
+            <tbody>
+              <tr class="highlight"><td>Probe on layer-19 activations</td><td class="num">0.802 [0.769, 0.833]</td><td class="num">0.723 [0.632, 0.793]</td></tr>
+              <tr><td>P(True), one claim at a time</td><td class="num">0.735 [0.696, 0.772]</td><td class="num">0.655 [0.603, 0.704]</td></tr>
+              <tr><td>Stated confidence (Llama-as-verifier)</td><td class="num">0.541 [0.514, 0.570]</td><td class="num">0.568 [0.505, 0.632]</td></tr>
+              <tr><td>Subject’s Wikipedia pageviews (no model)</td><td class="num">0.740 [0.701, 0.780]</td><td class="num">constant within a biography</td></tr>
+              <tr><td>Sentence position, earlier is safer (no model)</td><td class="num">0.582 [0.534, 0.626]</td><td class="num">0.624 [0.547, 0.688]</td></tr>
+            </tbody>
+          </table>
+        </div>
+</details>
+
+        <p>Stated confidence fails by saturating: 650 of the 742 held-out claims get exactly 1.0 (including 192 unsupported claims) and 39 get 0.0. Reading layer 19 directly leads stated confidence by <strong>+0.262 [0.180, 0.332]</strong> resampling whole biographies and <strong>+0.155 [0.057, 0.244]</strong> within biographies. Even against single-claim P(True)—a much sharper behavioral elicitation—the probe still leads by <strong>+0.067 [0.003, 0.124]</strong> across biographies.</p>
+<div class="fx" data-fx data-fx-build="c545644ee271" id="reader">
+<div class="status"><span class="chip">Test split</span><span class="chip">Human labels</span></div>
+<div class="panel" style="display:grid; gap:16px">
+    <div class="controls">
+      <div class="ctl">
+        <label for="bioSel">Biography</label>
+        <button class="btn" id="bioPrev" aria-label="Previous biography">←</button>
+        <select id="bioSel"></select>
+        <button class="btn" id="bioNext" aria-label="Next biography">→</button>
+      </div>
+      <div class="ctl"><span class="lbl">Signal</span><div class="seg" id="sigSeg" role="group" aria-label="Signal"></div></div>
+      <div class="ctl">
+        <label for="flagPct">Flag least-trusted</label>
+        <input type="range" id="flagPct" min="5" max="60" step="1">
+        <span class="num" id="flagPctOut"></span>
+      </div>
+    </div>
+    <div class="reader-summary" id="readerSummary" aria-live="polite"></div>
+    <div class="reader">
+      <div style="min-width:0">
+        <div class="bio-head"><h3 id="bioName"></h3><span class="kv" id="bioMeta"></span></div>
+        <div class="bio-text" id="bioText"></div>
+        <div class="legend-inline" style="margin-top:12px">
+          <span><i style="background: color-mix(in srgb, var(--flag) 48%, transparent)"></i>flagged by the signal</span>
+          <span><span style="text-decoration: underline dotted; text-underline-offset: 4px">dotted</span>&nbsp;contains an incorrect claim (superscript: how many)</span>
+        </div>
+      </div>
+      <div style="min-width:0; display:grid; gap:10px">
+        <div class="stat-row" id="bioStats"></div>
+        <div class="facts-scroll"><table class="facts" id="factTable"></table></div>
+        <p class="caption">Click a sentence to find its claims. The probe reads whole sentences, so claims from one sentence share its score. Llama-as-verifier saw the whole biography and the claims in chunks of up to 20; P(True) saw one claim at a time with the subject named.</p>
+      </div>
+    </div>
+    <p class="caption" id="defaultNote"></p>
+  </div>
+<p class="fx-wait">Loading the interactive figure…</p>
+<p class="fx-fail caption">This interactive figure could not load. The same view is in the <a href="explorer/fact-probe/#reader">explorer</a>.</p>
+</div>
+
+        <p>Popularity is the obvious confound. Biographies of obscure people contain far more hallucinations, so Wikipedia pageviews alone reach 0.740 AUROC. Across individual claims the probe beats pageviews by +0.062 [0.024, 0.097], though resampling whole biographies widens that gap to [−0.017, 0.155]. The cleanest fix is to compare claims only <em>within</em> each biography, holding subject fame completely fixed. There the probe still reaches <strong>0.723</strong>—beating stated confidence by +0.155 and edging ahead of P(True) by +0.068 [−0.049, 0.158] on the 24 test biographies.</p>
+<div class="fx" data-fx data-fx-build="c545644ee271" id="ranking">
+<div class="status"><span class="chip">Test split</span><span class="chip">742 claims · 233 incorrect</span></div>
+<div class="cols">
+    <div class="panel">
+      <h3>Errors caught as more claims are flagged</h3>
+      <div class="legend" id="gainLegend" style="margin:6px 0 4px"></div>
+      <div class="chart" id="gainChart"></div>
+      <p class="caption">Ties are drawn as straight segments, the average over random tie-breaking. Llama-as-verifier's long flat-to-diagonal run is the 650 claims it scored exactly 1.0.</p>
+    </div>
+    <div class="panel" style="display:grid; gap:12px">
+      <h3>Within one biography</h3>
+      <p class="caption">Pooled over all claims, popularity alone does well: a subject's Wikipedia pageviews reach 0.740 [0.701, 0.780], and with whole biographies resampled no clear advantage of the probe over them is detected (+0.062 [−0.017, 0.155]). Comparing only claims about the same person holds popularity fixed.</p>
+      <div class="chart" id="withinChart"></div>
+      <p class="caption">Within-biography AUROC on the 24 test biographies, with whole biographies resampled. The probe leads Llama-as-verifier by +0.155 [0.057, 0.244]. Sentence position scores earlier sentences as more likely correct; it needs no model and, unlike popularity, varies within a biography.</p>
+    </div>
+  </div>
+<div class="panel">
+    <h3>All 24 test biographies</h3>
+    <p class="caption" style="margin:4px 0 10px">Within-biography AUROC for each one, sorted by the probe. Some biographies have few incorrect claims, so single-biography scores are noisy. Click a name to read it.</p>
+    <div class="legend" style="margin-bottom:8px"><span><span class="swatch" style="background:var(--c-probe)"></span>Probe</span><span><span class="swatch" style="background:var(--c-ptrue)"></span>P(True)</span><span><span class="swatch" style="background:var(--c-verifier)"></span>Llama-as-verifier</span><span class="muted mono" style="font-size:.75rem">axis 0 → 1, line at 0.5</span></div>
+    <div class="bio-strip" id="bioStrip"></div>
+  </div>
+<p class="fx-wait">Loading the interactive figure…</p>
+<p class="fx-fail caption">This interactive figure could not load. The same view is in the <a href="explorer/fact-probe/#ranking">explorer</a>.</p>
+</div>
+
+
+        <h2 id="position">The signal survives sentence-position and year cues</h2>
+        <p>There is one more shortcut to rule out: biographies tend to start with safe opening facts and drift into hallucinations in later paragraphs. To separate claim-level signal from position cleanly, I cross-fitted five probes across all 157 biographies (each fold scored on biographies it never saw). Sentence position alone reaches 0.654 within biographies, against <strong>0.689</strong> for the probe. After linearly regressing out sentence position and year mentions (with slopes fit on the training folds), the residualized probe still scores <strong>0.645 [0.614, 0.675]</strong>—clearing the 0.60 bar set before moving on to the decomposition. That gives a genuine, claim-level internal signal to dissect.</p>
+
+        <h2 id="combine">Pairing the probe with P(True) beats both</h2>
+        <p>Looking across all 157 biographies revealed one of the most useful findings in the study. Within biographies, the probe (0.689) and single-claim P(True) (0.660) sit close together (+0.029 [−0.009, 0.068]), yet their scores have a correlation of only <strong>0.35</strong> on the test split. They are noticing different things. That suggested a simple test: fit a two-weight linear stack combining the probe and P(True) on the training folds.</p>
+        <p>Within biographies over all 157, the stack reaches <strong>0.745 [0.719, 0.769]</strong>, clearly outperforming both the probe and P(True) on their own. Part of that jump comes from P(True) breaking ties between multiple claims drawn from the same sentence, but even when same-sentence pairs are excluded the stack still gains <strong>+0.042 [0.025, 0.059]</strong> over the probe. Because I ran this stack after seeing the individual scores, it is exploratory—pinning down the exact gain will take untouched biographies—but the complementarity between hidden-state probing and logit elicitation is unmistakable.</p>
+<div class="fx" data-fx data-fx-build="c545644ee271" id="fx-combine">
+<div class="status"><span class="chip explor">Exploratory</span><span class="chip">Planned after the single scores, committed before any combined score</span></div>
+<div class="cols">
+    <div class="panel" style="display:grid; gap:14px">
+      <h3>Within biographies, all 157 (cross-fitted, biographies resampled)</h3>
+      <div class="stat-row">
+        <div class="stat"><span class="k">Probe</span><span class="v">0.689</span><span class="ci">[0.662, 0.717]</span></div>
+        <div class="stat"><span class="k">P(True)</span><span class="v">0.660</span><span class="ci">[0.637, 0.684]</span></div>
+        <div class="stat"><span class="k">Stack</span><span class="v" style="color:var(--c-stack)">0.745</span><span class="ci">[0.719, 0.769]</span></div>
+      </div>
+      <p class="caption">The stack gains +0.055 [0.039, 0.072] over the probe and +0.085 [0.056, 0.113] over P(True). Facts from one sentence share the probe's score, so part of the gain over the probe is the stack breaking those ties; leaving out same-sentence pairs, the gain is +0.042 [0.025, 0.059].</p>
+      <div class="stat-row">
+        <div class="stat"><span class="k">Test split, probe</span><span class="v">0.802</span></div>
+        <div class="stat"><span class="k">Test split, stack</span><span class="v" style="color:var(--c-stack)">0.834</span><span class="ci">[0.802, 0.864] claims resampled</span></div>
+      </div>
+      <p class="caption">Stack weights were fitted within biographies on the other 133 biographies: 0.0729 per unit of probe logit and 0.0283 per unit of P(True) logit difference.</p>
+    </div>
+    <div class="panel">
+      <h3>Every test claim, by both signals</h3>
+      <div class="legend" style="margin:6px 0"><span><span class="swatch" style="background:transparent; border:1.5px solid var(--muted)"></span>correct</span><span><span class="swatch" style="background:var(--ink)"></span>incorrect</span><span><span class="ln dash" style="border-color:var(--c-stack)"></span>equal stack score</span></div>
+      <div class="chart" id="scatter"></div>
+      <p class="caption">The vertical axis reads P(True) in logits: Llama's logit for “True” minus its logit for “False”. Incorrect claims (filled) gather toward the lower left. Each dashed line joins claims with the same stack score, which rises toward the upper right. Hover a point to read its claim.</p>
+    </div>
+  </div>
+<p class="fx-wait">Loading the interactive figure…</p>
+<p class="fx-fail caption">This interactive figure could not load. The same view is in the <a href="explorer/fact-probe/#combine">explorer</a>.</p>
+</div>
+
+
+        <h2 id="anatomy">Inside layer 19: attention heads drive the net separation</h2>
+        <p>Once you have a linear direction that tracks claim accuracy, the natural mechanistic question—inspired by Nick Cammarata’s essay “Neural Networks Are Already Clean”—is whether it decomposes into a handful of crisp, human-readable “truth neurons.” Because Llama’s attention output projections and MLP down-projections have no bias terms, the layer-19 residual stream splits <em>exactly</em> (within 0.002 logit in fp32) into direct additive contributions from 640 attention heads, 286,720 MLP neurons, and the token embedding across layers 0–19. Defining each component’s <em>mass</em> as its mean true-minus-false separation over the 27,276 within-biography claim pairs on the residualized probe tells us exactly who writes into that direction.</p>
+        <div class="fx" data-fx data-fx-build="c545644ee271" id="fx-anatomy">
+<div class="status"><span class="chip prereg">Preregistered decomposition</span><span class="chip desc">Descriptive: no test</span><span class="chip">All 157 biographies, cross-fitted</span></div>
+<div class="panel" style="display:grid; gap:12px">
+    <h3>Heads carry 79% of the direct separation; neurons nearly cancel out</h3>
+    <div class="chart" id="tugChart"></div>
+    <p class="caption">Bars show the summed contributions that push correct claims above incorrect ones (right) and the reverse (left); the dot is the net. Neurons push 18.23 one way and 18.06 the other, leaving a net 0.173, or 21% of the total 0.814. The embedding's share is 0.01%.</p>
+  </div>
+<p class="fx-wait">Loading the interactive figure…</p>
+<p class="fx-fail caption">This interactive figure could not load. The same view is in the <a href="explorer/fact-probe/#anatomy">explorer</a>.</p>
+</div>
+<details class="fx-numbers" open>
+<summary>Table 02 as numbers</summary>
+<div class="table-wrap">
+          <div class="table-label"><span class="id">Table 02</span>Direct contributions to the within-biography separation (all 157 biographies, cross-fitted)</div>
+          <table>
+            <thead>
+              <tr><th>Component</th><th class="num">Ranks correct higher</th><th class="num">Ranks incorrect higher</th><th class="num">Net</th><th class="num">Share</th></tr>
+            </thead>
+            <tbody>
+              <tr class="highlight"><td>640 attention heads</td><td class="num">+1.41</td><td class="num">−0.77</td><td class="num">0.641</td><td class="num">79%</td></tr>
+              <tr><td>286,720 MLP neurons</td><td class="num">+18.23</td><td class="num">−18.06</td><td class="num">0.173</td><td class="num">21%</td></tr>
+              <tr><td>Token embedding</td><td class="num"></td><td class="num"></td><td class="num">0.0001</td><td class="num">0.01%</td></tr>
+              <tr class="totals"><td>Total</td><td class="num"></td><td class="num"></td><td class="num">0.814</td><td class="num">100%</td></tr>
+            </tbody>
+          </table>
+        </div>
+</details>
+
+        <p>The split is striking. <strong>Attention heads carry 79%</strong> (0.641 net) of the probe’s direct separation into layer 19, concentrated in a relatively modest slice of heads. Meanwhile, the 286,720 MLP neurons are locked in a massive tug-of-war (+18.23 pushing correct claims up, −18.06 pushing them down) that cancels down to a net 0.173 (21%), spread thinly across tens of thousands of units.</p>
+        <div class="fx" data-fx data-fx-build="c545644ee271">
+<div class="cols">
+    <div class="panel" style="display:grid; gap:10px">
+      <h3>640 attention heads</h3>
+      <p class="caption">Layers 0–19 down, heads 0–31 across. Pink heads rank correct claims above incorrect ones, net; blue heads do the reverse. The ten outlined heads carry 33% of the separation between them; the strongest alone carries 5.0%.</p>
+      <div class="chart" id="headGrid"></div>
+    </div>
+    <div class="panel" style="display:grid; gap:10px">
+      <h3>Where the top ten heads look</h3>
+      <p class="caption">Average attention from a sentence's tokens, split by what they attend to. Descriptive.</p>
+      <div class="tablewrap"><table class="regions" id="headRegions"></table></div>
+      <div class="legend"><span><i class="swatch r-bos" style="border-radius:2px"></i>start tokens (2 BOS)</span><span><i class="swatch r-prompt" style="border-radius:2px"></i>prompt (names the subject)</span><span><i class="swatch r-earlier" style="border-radius:2px"></i>earlier sentences</span><span><i class="swatch r-own" style="border-radius:2px"></i>the sentence itself</span></div>
+    </div>
+  </div>
+<div class="panel" style="display:grid; gap:14px">
+    <h3>286,720 MLP neurons, one pixel each</h3>
+    <p class="caption prose">Each square is one layer's 14,336 neurons. Pink neurons rank correct claims above incorrect ones, net; blue neurons do the reverse; color strength shows how a neuron's mass ranks among all of them. Slide to light up, in amber, the neurons with the most positive mass, and see how little of it any small set holds.</p>
+    <div class="controls">
+      <div class="ctl"><label for="fieldN">Light up the top</label><input type="range" id="fieldN" min="0" max="10" step="1"><span class="big-readout" id="fieldNOut" aria-live="polite"></span></div>
+      <div class="ctl"><span class="lbl">They hold</span><span class="big-readout" id="fieldShareOut" aria-live="polite"></span><span class="muted" style="font-size:.9rem">of the positive neuron mass</span></div>
+    </div>
+    <div class="cols field-row">
+      <div class="field" id="field"></div>
+      <div style="display:grid; gap:8px; min-width:0">
+        <div class="chart" id="concChart"></div>
+        <p class="caption">The 50 neurons with the most positive mass, the positive carriers rated below, hold 1.25% of it. Half of it takes 16,307 neurons and 80% takes 46,127. Across the five folds, the top-50 sets overlap with Jaccard 0.53 on average.</p>
+      </div>
+    </div>
+  </div>
+<p class="fx-wait">Loading the interactive figure…</p>
+<p class="fx-fail caption">This interactive figure could not load. The same view is in the <a href="explorer/fact-probe/#anatomy">explorer</a>.</p>
+</div>
+<noscript>
+<figure>
+          <a href="explorer/fact-probe/#anatomy"><img src="assets/explorer/fact-probe-field.jpg" width="1600" height="1135" loading="lazy" style="display:block;width:100%;height:auto;border-radius:4px" alt="The explorer's neuron field: twenty squares, one per layer, each holding that layer's 14,336 neurons as pixels in pink and blue noise, with the 50 neurons of most positive mass lit in amber, beside a curve of cumulative share against the number of top neurons." /></a>
+          <figcaption><strong>All 286,720 neurons, one pixel each</strong>: pink neurons rank correct claims higher, net, blue ones the reverse, and amber marks the top 50 by positive mass.</figcaption>
+        </figure>
+</noscript>
+
+        <h2 id="knockouts">Causal knockouts confirm the distributed picture</h2>
+        <p>Direct attribution only measures what writes straight into layer 19; to test causal dependence, I ran mean-ablation knockouts—selecting top positive-mass heads or neurons on four folds, replacing their outputs at answer tokens with their dataset mean on the held-out fifth, and measuring how much within-biography AUROC drops from the fp32 baseline of 0.644.</p>
+        <p>Knocking out the top 200 positive-mass neurons dropped AUROC by <strong>0.032 [0.016, 0.046]</strong> against 0.006 for five matched random sets—a real targeted drop (0.026 [0.013, 0.038] above random, just shy of the 0.03 bar set ahead of time). Scaling up the knockout size makes the causal contrast dramatic: ablating the top 40 or 160 heads costs <strong>0.091</strong> and <strong>0.213</strong> AUROC while matched random heads barely budge the score (0.010 and 0.001), and ablating 5,000 or 20,000 top neurons drops AUROC by <strong>0.219</strong> and <strong>0.268</strong> while random neurons leave it intact.</p>
+        <div class="fx" data-fx data-fx-build="c545644ee271" id="fx-knockouts">
+<div class="status"><span class="chip prereg">Preregistered: 200 neurons</span><span class="chip explor">Exploratory: head knockouts (E1), dose curves (E2)</span></div>
+<div class="panel" style="display:grid; gap:12px">
+    <div class="controls">
+      <div class="ctl"><span class="lbl">Show</span><div class="seg" id="doseMode" role="group" aria-label="Measure"><button aria-pressed="true" data-m="cost">AUROC lost</button><button aria-pressed="false" data-m="auroc">AUROC left</button></div></div>
+    </div>
+    <div class="legend" id="doseLegend"></div>
+    <div class="chart" id="doseChart"></div>
+    <p class="caption">Exploratory follow-ups, each planned before its data: E1 knocked out the top 10 heads, and E2 extended both curves. Cost grows steadily with set size, from 0.019 for the top 10 heads to 0.213 [0.179, 0.250] for the top 160 heads and 0.219 [0.180, 0.259] for the top 5,000 neurons. Random sets, averaged over three per size, never cost more than 0.010. At 20,000 neurons they slightly raise the score (−0.019), so top − random there overstates the top set's cost.</p>
+    <p class="caption">At the largest sizes the residualized score falls below chance (0.425, 0.376 and 0.431 after 5,000 neurons, 20,000 neurons and 160 heads). On the raw probe logit, which starts at 0.689, the same knockouts leave 0.485, 0.406 and 0.534, so only the 20,000-neuron set is clearly below chance on both scales. Why is untested: the selection took only components with positive mass, so those pushing the wrong way stay in place, and the residualized score subtracts fixed position slopes. Read these points as showing dependence, not measuring it.</p>
+    <p class="caption">Plotted random points average three sets. The preregistered test and E1 used five, giving top − random differences of 0.026 and 0.013 where these three-set points give 0.025 and 0.010. Intervals resample biographies.</p>
+    <details>
+      <summary>Every knockout as a table</summary>
+      <div class="tablewrap" style="margin-top:10px"><table class="regions" id="doseTable"></table></div>
+    </details>
+  </div>
+<p class="fx-wait">Loading the interactive figure…</p>
+<p class="fx-fail caption">This interactive figure could not load. The same view is in the <a href="explorer/fact-probe/#knockouts">explorer</a>.</p>
+</div>
+<details class="fx-numbers" open>
+<summary>Table 03 as numbers</summary>
+<div class="table-wrap">
+          <div class="table-label"><span class="id">Table 03</span>Knockouts: within-biography AUROC lost (biographies resampled; 200-neuron row includes the preregistered size)</div>
+          <table>
+            <thead>
+              <tr><th>Set knocked out</th><th class="num">Top components</th><th class="num">Random (mean of 3 sets)</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>10 heads</td><td class="num">0.019 [0.004, 0.036]</td><td class="num">0.009</td></tr>
+              <tr><td>40 heads</td><td class="num">0.091 [0.068, 0.114]</td><td class="num">0.010</td></tr>
+              <tr class="highlight"><td>160 heads</td><td class="num">0.213 [0.179, 0.250]</td><td class="num">0.001</td></tr>
+              <tr><td>50 neurons</td><td class="num">0.011 [0.003, 0.022]</td><td class="num">0.004</td></tr>
+              <tr><td>200 neurons (preregistered size)</td><td class="num">0.032 [0.016, 0.046]</td><td class="num">0.007</td></tr>
+              <tr><td>1,000 neurons</td><td class="num">0.082 [0.056, 0.108]</td><td class="num">0.009</td></tr>
+              <tr class="highlight"><td>5,000 neurons</td><td class="num">0.219 [0.180, 0.259]</td><td class="num">−0.007</td></tr>
+              <tr><td>20,000 neurons</td><td class="num">0.268 [0.223, 0.314]</td><td class="num">−0.019</td></tr>
+            </tbody>
+          </table>
+        </div>
+<p>The random column averages three sets per size. The preregistered test used five, hence the text’s 0.006 against the table’s 0.007.</p>
+</details>
+
+        <p>Because the largest knockouts remove only positive-mass components while leaving opposing ones in place, those curves demonstrate genuine causal dependence on the selected components rather than a clean percentage of total signal. Even so, the takeaway is clear: the signal is real and causally concentrated in attention heads, while the neuron share is genuinely diffuse.</p>
+
+        <h2 id="neurons">What the top neurons look like</h2>
+        <p>Finally, I checked whether the 100 highest-mass neurons (50 most positive, 50 most negative) looked any more like clean “truth neurons” than 100 matched random neurons. Blinded Claude Opus 5.5 subagents wrote descriptions from top and bottom biography sentences plus 5M tokens of FineWeb contexts, and <code>gpt-6.1-sol</code> tested how well those descriptions predicted held-out activations:</p>
+        <ul>
+          <li><strong>Carriers and random neurons read alike.</strong> Almost every neuron received a fitting description (98% of carriers vs. 95% of random neurons), mostly tracking topics or formatting rather than a clean truth feature.</li>
+          <li><strong>No clear edge in predicting held-out activations.</strong> Carrier descriptions beat random ones by a Spearman difference of 0.062 [−0.014, 0.137] in the simulation test.</li>
+          <li><strong>Activation isn’t effect.</strong> For 32 of the 50 positive carriers, firing more strongly actually <em>lowers</em> the probe score—their positive mass comes from staying quieter on correct claims.</li>
+        </ul>
+<div class="fx" data-fx data-fx-build="c545644ee271" id="fx-neurons">
+<div class="status"><span class="chip prereg">Preregistered: category (A), legibility (B)</span><span class="chip explor">Exploratory: description simulation (E3)</span><span class="chip warn">LLM rater of record</span></div>
+<p class="notice prose">The rater of record is an LLM (Claude Opus 5.5). A second pass of the same model agreed with κ 0.83 on fit and 0.76 on category, which shows consistency, not validity. That is the same circularity raised against the claim being tested. <span id="keyNote">This version leaves out which neurons were carriers, so the packet can still be rated blind.</span></p>
+<details class="fx-more"><summary>Rating results and all 200 rated neurons</summary>
+<div class="cols">
+    <div class="panel" style="display:grid; gap:8px">
+      <h3>Legible, and read like random neurons</h3>
+      <p class="caption">98 of 100 carriers and 95 of 100 random neurons got a description that fits. Weighted by mass, the coherent carriers are 90% confound, 9% mixed and 1.2% epistemic: Primary A reads <b>CONFOUND-LED</b>. Confound features are no more common among carriers than among random neurons (87/98 against 91/95, Fisher p = 0.10). The preregistered rubric counts a claim type or topic (awards, education, family) as a confound, so both groups come out confound-heavy: the label reflects the rubric as much as the carriers, and the comparison with random neurons is the informative one.</p>
+      <p class="caption">Primary B asks whether the top carriers are as legible as Cammarata's essay “Neural Networks Are Already Clean” predicts. It reads <b>ESSAY-CONSISTENT</b> for the top carriers of a dense probe, on a test near its ceiling: 2% of carriers got a description that did not fit their sentences, against 5% of random neurons. But the 50 positive carriers hold only 1.25% of the positive neuron mass, and neurons carry 21% of the direct separation.</p>
+    </div>
+    <div class="panel" style="display:grid; gap:8px">
+      <h3>No clear advantage for carriers' descriptions</h3>
+      <p class="caption">A second model (gpt-6.1-sol) used each description to predict the neuron's activations on held-out sentences. No clear advantage was detected for carriers' descriptions: Spearman 0.33 against 0.27, a difference of 0.062 [−0.014, 0.137] with neuron pairs resampled. The interval rules out a carrier disadvantage beyond 0.014, but not an advantage of up to 0.137. The control that would set a chance level was not run. Both sides are LLM judgments: no human wrote or checked either.</p>
+    </div>
+  </div>
+<div class="panel" style="display:grid; gap:14px">
+    <div class="controls">
+      <div class="ctl" hidden><span class="lbl">Show</span><div class="seg" id="roleSeg" role="group" aria-label="Neuron set"><button aria-pressed="true" data-r="all">All 200</button><button aria-pressed="false" data-r="carrier">Carriers</button><button aria-pressed="false" data-r="random">Matched random</button></div></div>
+      <div class="ctl"><label for="nSort">Sort</label><select id="nSort"><option value="id">by packet order</option><option value="rho">by simulation ρ</option></select></div>
+      <div class="ctl" hidden><label class="toggle"><input type="checkbox" id="blind"> Blind mode: guess carrier or random</label><span class="num muted" id="guessScore"></span></div>
+    </div>
+    <p class="caption prose">Mass is a neuron's net effect on ranking; activation is not. A neuron's effect on the probe score is its activation times its readout, so for 32 of the 50 positive carriers higher activation lowers the probe score, and their mass comes from being less active on correct claims. 8 carriers change readout sign across folds. <span id="roNote">This version leaves the per-neuron readout out.</span></p>
+    <p class="caption prose">Biography sentences are ChatGPT-written FActScore text and may contain false claims about real people.<span id="lbNote" hidden> ✗ counts the claims annotators marked unsupported.</span> Web-text contexts are unfiltered FineWeb excerpts and can include adult or offensive text.</p>
+    <div class="nb">
+      <div class="nlist" id="nList" role="listbox" aria-label="Neurons"></div>
+      <div class="ndetail" id="nDetail"></div>
+    </div>
+  </div>
+</details>
+<p class="fx-wait">Loading the interactive figure…</p>
+<p class="fx-fail caption">This interactive figure could not load. The same view is in the <a href="explorer/fact-probe/#neurons">explorer</a>.</p>
+</div>
+
+
+        <h2 id="limits">Caveats and what I want to test next</h2>
+        <p>Taken together, the picture is encouraging and concrete: Llama 3.1 8B’s layer-19 activations hold a strong, position-resistant factuality signal that decisively beats stated confidence, complements single-claim P(True) to push within-biography AUROC to 0.745, and flows mostly through attention heads rather than a tiny cluster of isolated truth neurons.</p>
+        <p>A few caveats keep those numbers honest: everything here uses one model, one layer, and sentence mean-pooling; no untouched FActScore biographies remain after the 157-biography cross-fit (the 24-biography test split scored 0.802 vs. 0.728 on validation, [0.748, 0.848] resampling whole biographies); the decomposition counts direct writes into layer 19 only; and the neuron ratings come from LLM raters rather than humans. (I ran the analysis with Claude Opus 5.5 as a coding agent; a minor one-token sentence-window bug affecting 12 of 4,886 facts shifts AUROC by under 0.001 on refit and at most 0.0055 with fixed probes. Full preregistration notes, control checks, and per-number source keys live in the <a href="explorer/fact-probe/">interactive explorer</a>.)</p>
+        <p>Three natural next steps follow directly from here: train a position-invariant probe directly within biographies (so it cannot lean on popularity) and test it plus the P(True) stack on fresh human-labeled biographies; collect blind human ratings on the 200-neuron packet; and benchmark the stack against sampled self-consistency and semantic-entropy probes.</p>
+
+        <h2 id="reproducibility">Reproducibility</h2>
+        <table class="repro">
+          <tbody>
+            <tr><th scope="row">Model</th><td>Llama 3.1 8B Instruct (<code>meta-llama/Llama-3.1-8B-Instruct</code>) on one A100-80GB (Modal). Blind neuron rater: Claude Opus 5.5; description simulator: <code>gpt-6.1-sol</code>.</td></tr>
+            <tr><th scope="row">Setup</th><td>Layer-19 residual stream mean-pooled per source sentence; L2 logistic regression (<code>C = 0.01</code>) fit on 109 train + 24 val biographies and scored on 24 test biographies. Five-fold cross-fit across all 157 biographies and 1,000 bootstrap resamples (seed <code>20260424</code>); simulation CI uses 10,000 resamples.</td></tr>
+            <tr><th scope="row">Data</th><td><a href="https://github.com/shmsw25/FActScore">FActScore</a> ChatGPT biographies and human labels (Min et al., 2023): 157 biographies, 4,886 facts (540 irrelevant dropped). Web contexts: 5M tokens of FineWeb <code>sample/10BT</code> (ODC-By 1.0).</td></tr>
+            <tr><th scope="row">Explorer &amp; results</th><td>The <a href="explorer/fact-probe/">interactive explorer</a> has all 24 held-out biographies (742 claims), full ablations, blinded neuron browser, and per-number source keys. Test-split grouped bootstrap matches the <a href="blog_interp.html">initial April study</a> (<a href="https://github.com/scasella/activation-probes-claim-correctness/blob/665dc2580c924a3ba53841e15f86acd35d0b7f46/artifacts/runs/factscore_grouped_bootstrap_ci.json">factscore_grouped_bootstrap_ci.json</a>).</td></tr>
+            <tr><th scope="row">Code</th><td>Public April release on main of <a href="https://github.com/scasella/activation-probes-claim-correctness">scasella/activation-probes-claim-correctness</a>; this follow-up stage’s code, preregistration, and result artifacts sit on an unpublished branch alongside a draft workshop paper.</td></tr>
+          </tbody>
+        </table>
+    <!-- PANES:NEXT:START -->
+    <nav class="post-next" aria-label="More research">
+      <a href="blog_reusable_binary_assurance.html"><span>next →</span><span>Reusing OpenSSL machine-code proofs across dynamic-linking stubs</span></a>
+      <a class="post-next__all" href="research.html">← all research</a>
+    </nav>
+  <!-- PANES:NEXT:END -->
+  </article>
+  </main>
+  <!-- PANES:FOOT:START -->
+    <footer class="pn-foot">
+      <p>Personal projects. Not affiliated with or endorsed by my employer. No employer data, infrastructure, or confidential information used.</p>
+    </footer>
+    </div>
+  </div>
+  <!-- PANES:FOOT:END -->
+</body>
+</html>

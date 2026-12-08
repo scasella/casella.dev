@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Reusing OpenSSL machine-code proofs across dynamic-linking stubs | Stephen Casella</title>
+  <meta name="description" content="Instead of re-proving OpenSSL's assembly inside every binary, GPT-6.1 Sol agents verified the x86-64 machine code of three test callers in HOL Light by reusing proved contracts for two unmodified Debian OpenSSL routines right across their PLT/GOT call stubs." />
+  <meta name="author" content="Stephen Casella" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#17160c" />
+  <link rel="canonical" href="https://casella.dev/blog_reusable_binary_assurance.html" />
+  <meta property="og:site_name" content="Stephen Casella" />
+  <meta property="og:title" content="Reusing OpenSSL machine-code proofs across dynamic-linking stubs" />
+  <meta property="og:description" content="GPT-6.1 Sol agents verified three x86-64 callers in HOL Light by reusing machine-checked contracts for unmodified Debian OpenSSL routines (CRYPTO_memcmp and OPENSSL_cleanse) right across dynamic-linking PLT/GOT stubs." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://casella.dev/blog_reusable_binary_assurance.html" />
+  <meta property="og:image" content="https://casella.dev/assets/og/blog_reusable_binary_assurance.png" />
+  <meta property="og:image:secure_url" content="https://casella.dev/assets/og/blog_reusable_binary_assurance.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Share card for the write-up: Agents reused proofs of OpenSSL routines across three callers." />
+  <meta property="article:author" content="Stephen Casella" />
+  <meta property="article:published_time" content="2026-10-05" />
+  <meta property="article:modified_time" content="2026-10-23" />
+  <meta property="article:tag" content="AI agents" />
+  <meta property="article:tag" content="HOL Light" />
+  <meta property="article:tag" content="OpenSSL" />
+  <meta property="article:tag" content="x86-64" />
+  <meta property="article:tag" content="binary verification" />
+  <meta property="article:tag" content="formal verification" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Reusing OpenSSL machine-code proofs across dynamic-linking stubs" />
+  <meta name="twitter:description" content="GPT-6.1 Sol agents verified three x86-64 callers in HOL Light by reusing machine-checked contracts for unmodified Debian OpenSSL routines (CRYPTO_memcmp and OPENSSL_cleanse) right across dynamic-linking PLT/GOT stubs." />
+  <meta name="twitter:image" content="https://casella.dev/assets/og/blog_reusable_binary_assurance.png" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-2RSWDWW67D"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-2RSWDWW67D');
+  </script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "BlogPosting",
+      "headline": "Reusing OpenSSL machine-code proofs across dynamic-linking stubs",
+      "description": "Instead of re-proving OpenSSL's assembly inside every binary, GPT-6.1 Sol agents verified the x86-64 machine code of three test callers in HOL Light by reusing proved contracts for two unmodified Debian OpenSSL routines right across their PLT/GOT call stubs.",
+      "url": "https://casella.dev/blog_reusable_binary_assurance.html",
+      "mainEntityOfPage": "https://casella.dev/blog_reusable_binary_assurance.html",
+      "image": "https://casella.dev/assets/og/blog_reusable_binary_assurance.png",
+      "datePublished": "2026-10-05",
+      "dateModified": "2026-10-23",
+      "author": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/",
+        "sameAs": [
+          "https://github.com/scasella",
+          "https://www.linkedin.com/in/stevecasella/"
+        ]
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "keywords": [
+        "binary verification",
+        "OpenSSL",
+        "CRYPTO_memcmp",
+        "OPENSSL_cleanse",
+        "HOL Light",
+        "s2n-bignum",
+        "x86-64",
+        "formal verification",
+        "AI agents",
+        "GPT-6.1 Sol"
+      ],
+      "codeRepository": "https://github.com/scasella/binary-proofs"
+    }
+  </script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:           #fafaf8;
+      --paper:        #ffffff;
+      --fg:           #222;
+      --fg-mute:      #555;
+      --fg-faint:     #8a8a85;
+      --rule:         #e2e2dd;
+      --hi:           #f3f2ec;
+      --link:         #1a5fb4;
+      --link-visited: #5a3aa3;
+      --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 16.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(0,0,0,0.08); color: inherit; }
+
+    .site-header {
+      max-width: 720px; margin: 0 auto; padding: 28px 24px 0;
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 13px; color: var(--fg-mute);
+    }
+    .site-header a {
+      color: var(--fg-mute); text-decoration: none;
+      border-bottom: 1px dotted var(--fg-faint); padding-bottom: 1px;
+    }
+    .site-header a:hover { color: var(--fg); border-bottom-color: var(--fg); }
+
+    article {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 24px 64px;
+    }
+    .meta, .date {
+      color: var(--fg-faint); font-size: 13px;
+      margin-bottom: 8px; text-transform: none; letter-spacing: 0;
+    }
+
+    h1 {
+      font-size: 32px; line-height: 1.22; font-weight: 600;
+      margin: 0 0 10px; letter-spacing: -0.01em; color: #111;
+    }
+    .subtitle {
+      color: var(--fg-mute); font-size: 17px; font-weight: 400;
+      line-height: 1.5; margin: 0 0 24px;
+    }
+    h2 {
+      font-size: 22px; font-weight: 600; line-height: 1.3;
+      margin: 1.9em 0 0.5em; letter-spacing: -0.005em; color: #111;
+    }
+    h3 { font-size: 17px; font-weight: 600; margin: 1.5em 0 0.35em; }
+
+    p { margin: 0 0 0.9em; }
+    ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+    li { margin-bottom: 0.35em; }
+    li::marker { color: var(--fg-faint); }
+
+    a { color: var(--link); text-decoration: underline; text-decoration-color: rgba(26,95,180,0.4); }
+    a:visited { color: var(--link-visited); }
+    a:hover { text-decoration-color: var(--link); }
+
+    code {
+      font-family: var(--font-mono); font-size: 0.85em;
+      background: var(--hi); padding: 1px 5px; border-radius: 3px;
+    }
+    pre {
+      background: var(--hi); padding: 14px 18px; border-radius: 8px;
+      overflow-x: auto; margin: 1em 0; font-size: 13px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+    strong { font-weight: 600; color: var(--fg); }
+    em { font-style: italic; }
+
+    blockquote {
+      margin: 1em 0; padding: 6px 0 6px 18px;
+      border-left: 3px solid var(--rule); color: var(--fg-mute);
+    }
+    blockquote p { font-size: 15.5px; margin: 0; }
+
+    /* Paper links / pill button */
+    .paper-links {
+      display: flex; align-items: center; gap: 0.75rem;
+      margin: 18px 0 8px; flex-wrap: wrap;
+    }
+    .paper-links .btn-pill {
+      font-size: 13px; line-height: 1; color: var(--fg);
+      text-decoration: none; background: var(--paper);
+      border: 1px solid var(--rule); border-radius: 999px;
+      padding: 0.55rem 0.95rem 0.65rem;
+      transition: background 200ms ease;
+    }
+    .paper-links .btn-pill:hover { background: var(--hi); }
+
+    /* TL;DR */
+    .tldr {
+      margin: 1.2em 0 1.6em;
+      padding: 14px 18px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      font-size: 15.5px;
+    }
+    .tldr-label, .tldr .label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .tldr p { font-size: 15.5px; line-height: 1.6; color: var(--fg); margin: 0; }
+    .tldr p + p { margin-top: 0.6em; }
+
+    /* Callout */
+    .callout {
+      margin: 1.5em 0; padding: 14px 18px;
+      background: var(--hi); border-radius: 6px;
+    }
+    .callout-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-mute); margin-bottom: 8px;
+    }
+    .callout p { font-size: 15px; line-height: 1.55; color: var(--fg); margin: 0; }
+
+    /* Stat row */
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0;
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+    @media (min-width: 600px) {
+      .stat-row { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stat {
+      padding: 16px 18px;
+      border-right: 1px solid var(--rule);
+    }
+    .stat:first-child { padding-left: 0; }
+    .stat:last-child { border-right: 0; }
+    @media (max-width: 599px) {
+      .stat:nth-child(2n) { border-right: 0; }
+      .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+    }
+    .stat .k {
+      display: block;
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .stat .v {
+      font-size: 22px; font-weight: 600; color: var(--fg);
+      line-height: 1.1; letter-spacing: -0.01em;
+    }
+    .stat .s {
+      font-size: 12px; color: var(--fg-faint);
+      margin-top: 6px; line-height: 1.4;
+    }
+
+    /* Mode grid */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin: 1.5em 0;
+    }
+    @media (min-width: 600px) { .mode-grid { grid-template-columns: repeat(2, 1fr); } }
+    .mode-card {
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 16px 18px;
+      border: 1px solid var(--rule);
+    }
+    .mode-card .tag {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .mode-card .t {
+      display: block;
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      margin-bottom: 6px; letter-spacing: -0.005em;
+    }
+    .mode-card .desc {
+      font-size: 14px; line-height: 1.5; color: var(--fg-mute);
+    }
+
+    /* Table */
+    .table-wrap { margin: 1.5em 0; }
+    .table-label {
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 10px;
+    }
+    .table-label .id { color: var(--fg); margin-right: 12px; }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 12px 8px 0; text-align: left;
+      border-bottom: 1px solid var(--rule); color: var(--fg);
+    }
+    th {
+      font-weight: 600; color: var(--fg-mute);
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--fg-mute);
+    }
+    td.num { text-align: right; white-space: nowrap; }
+    td.pos { color: var(--fg); }
+    td.neg { color: var(--fg-faint); }
+    tr:last-child td { border-bottom: none; }
+    tr.highlight td { background: var(--hi); }
+    tr.totals td { border-top: 1px solid var(--fg-mute); }
+
+    /* Figure / chart */
+    figure.chart, figure { margin: 1.6em 0; }
+    figure svg, figure.chart svg {
+      display: block; width: 100%; height: auto;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+    }
+    figcaption {
+      font-size: 13px; color: var(--fg-mute);
+      line-height: 1.5; margin-top: 10px;
+    }
+    figcaption strong { color: var(--fg); font-weight: 500; }
+    @media (min-width: 960px) {
+      article > figure.chart, .body-main > figure.chart {
+        width: min(1100px, calc(100vw - 3rem));
+        max-width: none;
+        margin-left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+
+    /* Neg list */
+    .neg-list {
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+    }
+    .neg-list-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin: 14px 0 6px;
+    }
+    .neg-list ul { list-style: none; padding: 0; margin: 0; }
+    .neg-list li {
+      padding: 14px 0; border-bottom: 1px solid var(--rule);
+      font-size: 15px; line-height: 1.6; color: var(--fg-mute);
+      margin-bottom: 0;
+    }
+    .neg-list li:last-child { border-bottom: 0; }
+    .neg-list li strong { color: var(--fg); font-weight: 600; }
+
+    /* Break */
+    .break {
+      display: flex; align-items: center; justify-content: center;
+      margin: 3rem 0 2.5rem;
+      color: var(--fg-faint);
+      font-size: 11px; letter-spacing: 0.6em;
+    }
+
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.8em 0; }
+    .footer { font-size: 12.5px; color: var(--fg-faint); }
+
+    /* Reproducibility panel */
+    table.repro { margin: 1em 0 1.5em; }
+    table.repro th {
+      width: 7.5em; vertical-align: top; text-transform: none; letter-spacing: 0;
+      font-size: 13px; border-bottom: 1px solid var(--rule);
+    }
+    table.repro td { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    table.repro tr:last-child th { border-bottom: none; }
+
+    @media (max-width: 480px) {
+      .site-header { padding: 22px 20px 0; }
+      article { padding: 16px 20px 56px; }
+      h1 { font-size: 28px; }
+      .subtitle { font-size: 16px; }
+      .stat-row { grid-template-columns: 1fr; }
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+    <!-- PANES:HEAD:START -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" />
+  <link rel="preload" href="assets/fonts/readout.woff" as="font" type="font/woff" crossorigin />
+  <link rel="stylesheet" href="panes.css?v=19bf0b83" />
+  <script src="ascii.js?v=6f1f421a" defer></script>
+  <!-- PANES:HEAD:END -->
+</head>
+<body class="pn-body panes-post">
+  <!-- PANES:BAR:START -->
+  <div class="split split--inner">
+    <aside class="side">
+      <div class="side__pin">
+        <figure class="side__art">
+          <pre data-landscape data-rows="22" aria-hidden="true">                                             
+                                             
+                                             
+                                             
+                       ==                    
+                    -======                  
+                 :----=======                
+          ::::::::::----=======              
+   :::::----:::::,,,:::--=================   
+    :::-----:::::,..,,:--==================  
+     :::::::::::::,...,:-===-============    
+       ::::::::::::::,,<b>@</b><b>@</b>------========      
+         ,,,,,,,:::--======----------        
+           ,,,..,,::-======-------           
+             ,,...,:-====------              
+              :::,,,::::---                  
+                 ::::::                      
+                                             
+                                             
+                                             
+                                             
+                                             </pre>
+        </figure>
+        <p class="side__name"><a href="/">Stephen<br> Casella<span class="accent">_</span></a></p>
+        <p class="side__bio">I study open-weight LLMs as compressions of text, code, and biology, and extract latent algorithms, rules, and reusable structures from their internals.</p>
+        <nav class="side__nav" aria-label="Site">
+          <a href="research.html" aria-current="true">research</a>
+          <a href="projects.html">software</a>
+          <a href="/#contact">contact</a>
+        </nav>
+      </div>
+      <div class="side__links">
+        <a class="side__grid" href="blog_diversity.html" title="Pick a random integer between 1 and 100 — Qwen3-30B-A3B-Instruct put &gt;95% of its probability among the 100 candidate integers on 4, 42, and 47." aria-label="Pick a random integer between 1 and 100. Qwen3-30B-A3B-Instruct put more than 95% of its probability among the 100 candidate integers on three numbers: 4, 42, and 47. Read the write-up."><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></a>
+        <a href="https://github.com/scasella" rel="me">github.com/scasella</a>
+        <a href="https://huggingface.co/scasella91" rel="me">huggingface.co/scasella91</a>
+        <a href="https://www.linkedin.com/in/stevecasella/" rel="me">linkedin</a>
+      </div>
+    </aside>
+    <div class="split__main">
+      <p class="pn-status">
+        <a href="/">casella.dev</a>
+        <a href="/#flagships">flagships</a>
+        <a href="research.html">write-ups</a>
+        <a href="/#models">adapters</a>
+        <a href="projects.html">repos</a>
+        <a href="/#flagships">latest 2026-12-04</a>
+      </p>
+  <!-- PANES:BAR:END -->
+  <main class="post-main">
+  <article class="post">
+<h1>Reusing OpenSSL machine-code proofs across dynamic-linking stubs</h1>
+<!-- PANES:META:START -->
+    <p class="post-byline">[ <time datetime="2026-10-05">2026-10-05</time> · updated <time datetime="2026-10-23">2026-10-23</time> ] // Debian OpenSSL x86-64 · agent: GPT-6.1 Sol · HOL Light // 8 MIN READ</p>
+  <!-- PANES:META:END -->
+        <p class="subtitle">Instead of re-proving OpenSSL's assembly from scratch every time a binary calls it, I had GPT-6.1 Sol agents verify the x86-64 machine code of three test callers in HOL Light by reusing proved contracts for two unmodified Debian OpenSSL routines—right across their real dynamic-linking PLT/GOT stubs.</p>
+        <div class="paper-links">
+          <a href="https://github.com/scasella/binary-proofs" class="btn-pill">GitHub repo</a>
+          <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/development/approved-plan/review-release-v1/human-review/README.md" class="btn-pill">Contracts &amp; trust assumptions</a>
+        </div>
+        <div class="tldr">
+          <span class="tldr-label">TL;DR</span>
+          <p>Shared libraries like OpenSSL's <code>libcrypto</code> sit underneath thousands of binaries. If verifying a caller means symbolically re-stepping through OpenSSL's machine instructions every time, binary verification will never scale. Here, GPT-6.1 Sol agents verified three small x86-64 callers in HOL Light by applying machine-checked contracts for two unchanged Debian OpenSSL <code>3.0.22-1~deb12u1</code> functions—<code>CRYPTO_memcmp</code> and <code>OPENSSL_cleanse</code>—straight through their actual PLT/GOT dynamic-linking call stubs. Zero OpenSSL bytes were modified, and each caller proof checks in 46–122 seconds on top of the freshly rebuilt library contracts.</p>
+          <p>The third, held-out caller—chosen only after the shared integration layer was frozen—missed its initial three-hour construction cap due to caller-local proof plumbing, then finished cleanly in a separate follow-up run without changing the OpenSSL contracts, the frozen integration algorithms, or its own specification.</p>
+        </div>
+        <div class="stat-row">
+          <div class="stat">
+            <span class="k">Callers verified</span>
+            <div class="v">3 / 3</div>
+            <div class="s">x86-64 machine code, through real PLT/GOT stubs</div>
+          </div>
+          <div class="stat">
+            <span class="k">OpenSSL bytes changed</span>
+            <div class="v">0</div>
+            <div class="s">Unmodified Debian 3.0.22 routines</div>
+          </div>
+          <div class="stat">
+            <span class="k">Caller proof check</span>
+            <div class="v">46–122 s</div>
+            <div class="s">Reusing freshly rebuilt library contracts</div>
+          </div>
+          <div class="stat">
+            <span class="k">Clean rebuilds</span>
+            <div class="v">3 / 3</div>
+            <div class="s">Full checking sessions in 16–18 min each</div>
+          </div>
+        </div>
+
+        <h2 id="why-reuse">Why composable binary proofs matter</h2>
+        <p>Most formal verification work either rewrites a library into a verification-friendly language or proves one self-contained function at a time. I wanted to test the opposite: taking real, unmodified machine code straight out of a Linux distribution package, proving contracts for it once, and reusing those contracts as modular building blocks when verifying callers. The inspiration comes from Theorem's essay <a href="https://theorem.dev/blog/verified-software-stack/">Bootstrapping the Verified Software Stack</a>, which lays out the vision of verifying production binaries and composing their interfaces up the stack (this experiment is my own, not theirs).</p>
+        <p>The two target routines come untouched from Debian OpenSSL <code>3.0.22-1~deb12u1</code> (amd64): <code>CRYPTO_memcmp</code> (byte-buffer comparison used for secrets and authentication tags) and <code>OPENSSL_cleanse</code> (scrubbing sensitive buffers to zero). In earlier work, agents proved machine-code contracts for both routines inside <a href="https://github.com/jrh13/hol-light">HOL Light</a> using the x86-64 instruction semantics and decoder from AWS's <a href="https://github.com/awslabs/s2n-bignum">s2n-bignum</a> (pinned at revision <code>4d1356a</code>). Crucially, a reusable binary contract has to say far more than "it returns the right integer": it also pins down every byte of memory read or written, guarantees termination, and proves that callee-saved registers and stack slots survive intact. Without that frame discipline, a caller proof couldn't even know its own return address was still on the stack.</p>
+
+        <h2 id="linkage">Proving right across the PLT/GOT stub</h2>
+        <p>In a real dynamically linked Linux binary, calling a shared library doesn't jump directly into <code>libcrypto.so</code>. The caller executes a <code>CALL</code> to a tiny stub in the Procedure Linkage Table (PLT), which indirectly jumps through a resolved pointer in the Global Offset Table (GOT) to land on OpenSSL's entry point.</p>
+        <p>What makes this experiment neat is that the proofs don't fake that boundary away with an idealized direct call. Each caller proof symbolically steps the real x86-64 <code>CALL</code> instruction into the PLT stub, follows the GOT indirection to the OpenSSL symbol's entry address, proves the machine state there satisfies the library contract's precondition, swaps in the proved contract <em>without</em> stepping through OpenSSL's own instructions again, and carries the returned value and preserved registers/stack through the rest of the caller all the way to its final <code>RET</code>. The dynamic loader's resulting memory layout is assumed as the loaded image, and within that image the call linkage itself is machine-checked.</p>
+
+        <h2 id="callers">Three callers, from a wrapper to stateful memory snapshots</h2>
+        <p>To test whether the same two OpenSSL contracts genuinely compose across different control flows and memory behaviors, GPT-6.1 Sol agents verified three small experimental x86-64 callers over arbitrary buffer contents and lengths (inside each caller's explicit memory, alignment, and entry preconditions—not just finite test vectors):</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 01</span>Three verified callers reusing the same OpenSSL contracts</div>
+          <table>
+            <thead>
+              <tr><th>Caller</th><th>Verified behavior</th><th>What the proof composition has to carry</th></tr>
+            </thead>
+            <tbody>
+              <tr><td><strong>C1:</strong> comparison wrapper</td><td>Returns <code>1</code> if buffers are initially equal, <code>0</code> otherwise.</td><td>Cleanly threading the comparison result across PLT/GOT linkage and return.</td></tr>
+              <tr><td><strong>C2:</strong> conditional cleanup</td><td>Returns initial equality as <code>1</code>/<code>0</code>; zeroes the destination <em>only</em> on equality.</td><td>Branch-dependent writes, plus proving zero writes on the mismatch path.</td></tr>
+              <tr class="highlight"><td><strong>C3:</strong> compare, clear, compare</td><td>Always zeroes the destination; returns <code>2</code> on initial mismatch, otherwise the second comparison as <code>1</code>/<code>0</code>.</td><td>Holding onto the first comparison while relating the second to post-clear memory.</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p><strong>C2</strong> highlights why frame guarantees matter at the binary level: on unequal inputs, the proof doesn't just show the destination ends up unchanged—its access policy forbids <em>even intermediate writes</em> to the destination buffer (strictly stronger than writing and restoring). On equality, every destination byte is zeroed, memory outside the destination and a declared scratch region is preserved, and overlapping or identical input pointers are handled cleanly (bytes of the second buffer that fall inside the cleared region aren't promised to survive).</p>
+
+        <p><strong>C3</strong> is the most interesting stress test of modular reuse. Hand-authored in assembly (89 bytes, 32 instructions, plus two 6-byte linkage prefixes), it calls OpenSSL three times in sequence across two distinct memory states:</p>
+<pre><code>first_equal = compare(p, q, n) == 0
+clear(p, n)
+second_equal = compare(p, q, n) == 0
+
+if not first_equal:
+    return 2
+return 1 if second_equal else 0</code></pre>
+        <p>That pseudocode makes the memory-snapshot subtlety immediately concrete. Suppose <code>p</code> and <code>q</code> point to two disjoint 1-byte buffers both holding <code>7</code>. The first comparison sees <code>7 == 7</code>, then <code>OPENSSL_cleanse</code> zeroes <code>p</code>, so the second comparison sees <code>0 != 7</code> and C3 returns <code>0</code>. Now alias <code>p</code> and <code>q</code> to the same byte: clearing <code>p</code> clears <code>q</code> too, so the second comparison sees <code>0 == 0</code> and C3 returns <code>1</code>. The HOL Light proof handles arbitrary overlap without banning aliasing, preserving the first comparison's result across the cleanse call, tying the second comparison to the modified memory snapshot, and restoring every saved stack slot before returning.</p>
+
+        <h2 id="heldout">Testing the frozen integration layer on a held-out caller</h2>
+        <p>C1 and C2 served as development cases: while verifying them, agents refined the shared integration machinery (the general lemmas and proof tactics that hook a caller proof up to library contracts). Before C3 even existed, the agents froze that integration layer and rebuilt C1 and C2 against it. C3 was then chosen and implemented in a fresh agent context to test whether the frozen layer actually transfers to a new multi-call pattern it wasn't tuned for.</p>
+        <p>In the preregistered trial, C3 missed its initial <strong>three-hour construction cap</strong>—and that miss stays recorded as a failure under the original cap. A postmortem traced the stall to caller-local proof plumbing rather than a flaw in the OpenSSL contracts: a helper tactic discarded a premise needed later, facts about the loaded image had to be pulled at the right intermediate state, saved stack slots and memory snapshots needed wiring across the two calls, and one instruction site tripped the convenience automation and needed a local lemma built from existing primitives.</p>
+        <p>In a separately authorized follow-up run, agents finished C3's proof <strong>without changing a single line</strong> of the OpenSSL contracts, the frozen integration algorithms, the compiled binary, or C3's original specification. The takeaway is encouraging and concrete: the modular interface and frozen integration layer were already strong enough to carry a nontrivial multi-call held-out program, even though proof automation for new callers still takes work.</p>
+
+        <h2 id="rebuild">Fast caller checks from a clean rebuild</h2>
+        <p>To make sure the proofs didn't just work inside a messy interactive session, all three accepted packages were rebuilt from delivered checking sources in a fresh filesystem directory, with no edits and no proof repair. Every package passed its full acceptance gate—including HOL Light's kernel checking every theorem from scratch, extraction cross-checks tying the theorems to the final binary and PLT/GOT linkage, five integrity controls, and a binding probe verifying that the caller proof breaks if the public OpenSSL contract is removed:</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 02</span>Clean-directory rebuild wall time (all 3/3 passed)</div>
+          <table>
+            <thead>
+              <tr><th>Package</th><th class="num">Positive reconstruction</th><th class="num">Complete checking session</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>C1 (comparison wrapper)</td><td class="num">476.700 s</td><td class="num">938.757 s</td></tr>
+              <tr><td>C2 (conditional cleanup)</td><td class="num">540.036 s</td><td class="num">1,025.771 s</td></tr>
+              <tr><td>C3 (compare, clear, compare)</td><td class="num">562.565 s</td><td class="num">1,085.823 s</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>The complete session column includes positive reconstruction plus all integrity controls and the binding probe (so don't add the two columns). The exciting split sits inside positive reconstruction: rebuilding the underlying OpenSSL supplier proofs from scratch takes <strong>419–433 seconds</strong>, while checking each caller's own proof on top of those contracts takes just <strong>46–122 seconds</strong>. Once a shared library's contracts exist, verifying callers on top of them is fast.</p>
+        <p>All proof sources, caller code, checking scripts, the <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/development/approved-plan/review-release-v1/human-review/README.md">human-review packet</a> (with literal contracts and trust assumptions), the <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/development/approved-plan/held-out-transfer-v1/results/final-outcome-v1.json">initial C3 timeout record</a>, the <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/development/approved-plan/c3-successor-v1/REPORT.md">follow-up C3 report</a>, and the <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/development/approved-plan/review-release-v1/REPORT.md">release report</a> live in <a href="https://github.com/scasella/binary-proofs">scasella/binary-proofs</a>.</p>
+
+        <h2 id="limits">Scope, trust boundaries, and what comes next</h2>
+        <p>This is a proof of concept for modular binary assurance, and a few important caveats belong right on the table. First, <strong>no human has yet reviewed</strong> the agent-written contracts or architectural interpretation, and all clean rebuilds ran on my local Docker setup rather than an independent third-party machine. Second, the theorems hold inside the pinned s2n-bignum x86-64 model (plus this project's frozen ABI and instruction additions) under normal entry (<code>RF = TF = 0</code>) and a declared loaded image—they trust the HOL Light kernel, instruction model, and binary extraction steps, and make no claims about the dynamic loader, arbitrary ASLR, constant-time execution, or physical erasure of secrets. Third, agents confirmed by source inspection that caller proofs invoke only the public contracts, without formal capability isolation in the shared HOL Light environment, and I didn't run a matched "verify without contracts" baseline to measure effort savings. Finally, the public GitHub repo is currently a source-and-review release (sealed archives, binaries, Docker images, and Intel manual text are withheld pending redistribution clearance, and no license is attached yet—see <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/PUBLICATION-SCOPE.md">PUBLICATION-SCOPE.md</a>).</p>
+        <p>The next milestone isn't a fourth caller—it's shipping a minimal standalone replay bundle so an outside reviewer can inspect the contracts and re-run HOL Light on another machine.</p>
+
+        <h2 id="reproducibility">Reproducibility</h2>
+        <table class="repro">
+          <tbody>
+            <tr><th scope="row">Agents</th><td>GPT-6.1 Sol (one failed review sub-agent ran <code>gpt-5.4-mini</code>), following the preregistered <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/development/approved-plan/reusable-assurance-v1/EXPERIMENT-v1.md">experiment plan</a> and <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/development/approved-plan/held-out-transfer-v1/STEERING-AMENDMENT-v1.md">steering amendment</a>.</td></tr>
+            <tr><th scope="row">Stack</th><td>HOL Light with s2n-bignum x86-64 semantics at revision <code>4d1356a</code>, in pinned Linux containers under Docker Desktop on Apple Silicon. Held-out C3 cap: 3 hours.</td></tr>
+            <tr><th scope="row">Targets</th><td>Unchanged <code>CRYPTO_memcmp</code> and <code>OPENSSL_cleanse</code> from Debian OpenSSL <code>3.0.22-1~deb12u1</code> (amd64), plus three experimental callers (C3 assembly-authored, 89 bytes).</td></tr>
+            <tr><th scope="row">Artifacts</th><td><a href="https://github.com/scasella/binary-proofs">scasella/binary-proofs</a>: proof and caller sources, checking scripts, <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/development/approved-plan/review-release-v1/manuscript/CASE-STUDY-v1.md">case study</a>, <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/development/approved-plan/review-release-v1/manuscript/claim-to-evidence-v1.json">claim-to-evidence map</a>, and <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/development/approved-plan/review-release-v1/release-index-v1.json">release index</a>.</td></tr>
+            <tr><th scope="row">Status</th><td>Source-and-review edition public (no license yet; binaries and Docker images withheld per <a href="https://github.com/scasella/binary-proofs/blob/04f48b759f345872d9bf136ae3ccbc58836c8e1f/PUBLICATION-SCOPE.md">publication scope</a>). Human spec review and independent replay pending.</td></tr>
+          </tbody>
+        </table>
+    <!-- PANES:NEXT:START -->
+    <nav class="post-next" aria-label="More research">
+      <a href="blog_certified_narrowing.html"><span>next →</span><span>Certifying 32-bit GPU indexing across 25 PyTorch kernels in Lean 4</span></a>
+      <a class="post-next__all" href="research.html">← all research</a>
+    </nav>
+  <!-- PANES:NEXT:END -->
+  </article>
+  </main>
+  <!-- PANES:FOOT:START -->
+    <footer class="pn-foot">
+      <p>Personal projects. Not affiliated with or endorsed by my employer. No employer data, infrastructure, or confidential information used.</p>
+    </footer>
+    </div>
+  </div>
+  <!-- PANES:FOOT:END -->
+</body>
+</html>

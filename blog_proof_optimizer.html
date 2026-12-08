@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Letting an agent optimize Dafny code under frozen specs | Stephen Casella</title>
+  <meta name="description" content="An early pilot before my PyTorch work: letting Claude Opus 5.5 rewrite four naive Dafny routines while the verifier enforced a frozen spec—yielding 7 verified rewrites and up to a 105× speedup on held-out run-length encoding." />
+  <meta name="author" content="Stephen Casella" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#17160c" />
+  <link rel="canonical" href="https://casella.dev/blog_proof_optimizer.html" />
+  <meta property="og:site_name" content="Stephen Casella" />
+  <meta property="og:title" content="Letting an agent optimize Dafny code under frozen specs" />
+  <meta property="og:description" content="An early pilot: Claude Opus 5.5 rewrote four naive Dafny routines while Dafny enforced a frozen specification—producing 7 verified rewrites (including merge sort, binary search, Newton’s method, and single-pass RLE) and up to a 105× held-out speedup." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://casella.dev/blog_proof_optimizer.html" />
+  <meta property="og:image" content="https://casella.dev/assets/og/blog_proof_optimizer.png" />
+  <meta property="og:image:secure_url" content="https://casella.dev/assets/og/blog_proof_optimizer.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Share card for the write-up: Agents optimized four naive routines without changing their specifications." />
+  <meta property="article:author" content="Stephen Casella" />
+  <meta property="article:published_time" content="2026-09-24" />
+  <meta property="article:modified_time" content="2026-10-23" />
+  <meta property="article:tag" content="formal verification" />
+  <meta property="article:tag" content="Dafny" />
+  <meta property="article:tag" content="AI agents" />
+  <meta property="article:tag" content="Claude Opus 5.5" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Letting an agent optimize Dafny code under frozen specs" />
+  <meta name="twitter:description" content="An early pilot: Claude Opus 5.5 rewrote four naive Dafny routines while Dafny enforced a frozen specification—producing 7 verified rewrites (including merge sort, binary search, Newton’s method, and single-pass RLE) and up to a 105× held-out speedup." />
+  <meta name="twitter:image" content="https://casella.dev/assets/og/blog_proof_optimizer.png" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-2RSWDWW67D"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-2RSWDWW67D');
+  </script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "BlogPosting",
+      "headline": "Letting an agent optimize Dafny code under frozen specs",
+      "description": "An early pilot before my PyTorch work: letting Claude Opus 5.5 rewrite four naive Dafny routines while the verifier enforced a frozen spec—yielding 7 verified rewrites and up to a 105× speedup on held-out run-length encoding.",
+      "url": "https://casella.dev/blog_proof_optimizer.html",
+      "mainEntityOfPage": "https://casella.dev/blog_proof_optimizer.html",
+      "image": "https://casella.dev/assets/og/blog_proof_optimizer.png",
+      "datePublished": "2026-09-24",
+      "dateModified": "2026-10-23",
+      "author": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/",
+        "sameAs": [
+          "https://github.com/scasella",
+          "https://www.linkedin.com/in/stevecasella/"
+        ]
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "keywords": [
+        "formal verification",
+        "Dafny",
+        "AI agents",
+        "Claude Opus 5.5",
+        "program optimization",
+        "held-out benchmarks",
+        "verified refinement"
+      ]
+    }
+  </script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:           #fafaf8;
+      --paper:        #ffffff;
+      --fg:           #222;
+      --fg-mute:      #555;
+      --fg-faint:     #8a8a85;
+      --rule:         #e2e2dd;
+      --hi:           #f3f2ec;
+      --link:         #1a5fb4;
+      --link-visited: #5a3aa3;
+      --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 16.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(0,0,0,0.08); color: inherit; }
+
+    .site-header {
+      max-width: 720px; margin: 0 auto; padding: 28px 24px 0;
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 13px; color: var(--fg-mute);
+    }
+    .site-header a {
+      color: var(--fg-mute); text-decoration: none;
+      border-bottom: 1px dotted var(--fg-faint); padding-bottom: 1px;
+    }
+    .site-header a:hover { color: var(--fg); border-bottom-color: var(--fg); }
+
+    article {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 24px 64px;
+    }
+    .meta, .date {
+      color: var(--fg-faint); font-size: 13px;
+      margin-bottom: 8px; text-transform: none; letter-spacing: 0;
+    }
+
+    h1 {
+      font-size: 32px; line-height: 1.22; font-weight: 600;
+      margin: 0 0 10px; letter-spacing: -0.01em; color: #111;
+    }
+    .subtitle {
+      color: var(--fg-mute); font-size: 17px; font-weight: 400;
+      line-height: 1.5; margin: 0 0 24px;
+    }
+    h2 {
+      font-size: 22px; font-weight: 600; line-height: 1.3;
+      margin: 1.9em 0 0.5em; letter-spacing: -0.005em; color: #111;
+    }
+    h3 { font-size: 17px; font-weight: 600; margin: 1.5em 0 0.35em; }
+
+    p { margin: 0 0 0.9em; }
+    ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+    li { margin-bottom: 0.35em; }
+    li::marker { color: var(--fg-faint); }
+
+    a { color: var(--link); text-decoration: underline; text-decoration-color: rgba(26,95,180,0.4); }
+    a:visited { color: var(--link-visited); }
+    a:hover { text-decoration-color: var(--link); }
+
+    code {
+      font-family: var(--font-mono); font-size: 0.85em;
+      background: var(--hi); padding: 1px 5px; border-radius: 3px;
+    }
+    pre {
+      background: var(--hi); padding: 14px 18px; border-radius: 8px;
+      overflow-x: auto; margin: 1em 0; font-size: 13px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+    strong { font-weight: 600; color: var(--fg); }
+    em { font-style: italic; }
+
+    blockquote {
+      margin: 1em 0; padding: 6px 0 6px 18px;
+      border-left: 3px solid var(--rule); color: var(--fg-mute);
+    }
+    blockquote p { font-size: 15.5px; margin: 0; }
+
+    /* Paper links / pill button */
+    .paper-links {
+      display: flex; align-items: center; gap: 0.75rem;
+      margin: 18px 0 8px; flex-wrap: wrap;
+    }
+    .paper-links .btn-pill {
+      font-size: 13px; line-height: 1; color: var(--fg);
+      text-decoration: none; background: var(--paper);
+      border: 1px solid var(--rule); border-radius: 999px;
+      padding: 0.55rem 0.95rem 0.65rem;
+      transition: background 200ms ease;
+    }
+    .paper-links .btn-pill:hover { background: var(--hi); }
+
+    /* TL;DR */
+    .tldr {
+      margin: 1.2em 0 1.6em;
+      padding: 14px 18px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      font-size: 15.5px;
+    }
+    .tldr-label, .tldr .label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .tldr p { font-size: 15.5px; line-height: 1.6; color: var(--fg); margin: 0; }
+    .tldr p + p { margin-top: 0.6em; }
+
+    /* Callout */
+    .callout {
+      margin: 1.5em 0; padding: 14px 18px;
+      background: var(--hi); border-radius: 6px;
+    }
+    .callout-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-mute); margin-bottom: 8px;
+    }
+    .callout p { font-size: 15px; line-height: 1.55; color: var(--fg); margin: 0; }
+
+    /* Stat row */
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0;
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+    @media (min-width: 600px) {
+      .stat-row { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stat {
+      padding: 16px 18px;
+      border-right: 1px solid var(--rule);
+    }
+    .stat:first-child { padding-left: 0; }
+    .stat:last-child { border-right: 0; }
+    @media (max-width: 599px) {
+      .stat:nth-child(2n) { border-right: 0; }
+      .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+    }
+    .stat .k {
+      display: block;
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .stat .v {
+      font-size: 22px; font-weight: 600; color: var(--fg);
+      line-height: 1.1; letter-spacing: -0.01em;
+    }
+    .stat .s {
+      font-size: 12px; color: var(--fg-faint);
+      margin-top: 6px; line-height: 1.4;
+    }
+
+    /* Mode grid */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin: 1.5em 0;
+    }
+    @media (min-width: 600px) { .mode-grid { grid-template-columns: repeat(2, 1fr); } }
+    .mode-card {
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 16px 18px;
+      border: 1px solid var(--rule);
+    }
+    .mode-card .tag {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .mode-card .t {
+      display: block;
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      margin-bottom: 6px; letter-spacing: -0.005em;
+    }
+    .mode-card .desc {
+      font-size: 14px; line-height: 1.5; color: var(--fg-mute);
+    }
+
+    /* Table */
+    .table-wrap { margin: 1.5em 0; }
+    .table-label {
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 10px;
+    }
+    .table-label .id { color: var(--fg); margin-right: 12px; }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 12px 8px 0; text-align: left;
+      border-bottom: 1px solid var(--rule); color: var(--fg);
+    }
+    th {
+      font-weight: 600; color: var(--fg-mute);
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--fg-mute);
+    }
+    td.num { text-align: right; white-space: nowrap; }
+    td.pos { color: var(--fg); }
+    td.neg { color: var(--fg-faint); }
+    tr:last-child td { border-bottom: none; }
+    tr.highlight td { background: var(--hi); }
+    tr.totals td { border-top: 1px solid var(--fg-mute); }
+
+    /* Figure / chart */
+    figure.chart, figure { margin: 1.6em 0; }
+    figure svg, figure.chart svg {
+      display: block; width: 100%; height: auto;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+    }
+    figcaption {
+      font-size: 13px; color: var(--fg-mute);
+      line-height: 1.5; margin-top: 10px;
+    }
+    figcaption strong { color: var(--fg); font-weight: 500; }
+    @media (min-width: 960px) {
+      article > figure.chart, .body-main > figure.chart {
+        width: min(1100px, calc(100vw - 3rem));
+        max-width: none;
+        margin-left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+
+    /* Neg list */
+    .neg-list {
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+    }
+    .neg-list-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin: 14px 0 6px;
+    }
+    .neg-list ul { list-style: none; padding: 0; margin: 0; }
+    .neg-list li {
+      padding: 14px 0; border-bottom: 1px solid var(--rule);
+      font-size: 15px; line-height: 1.6; color: var(--fg-mute);
+      margin-bottom: 0;
+    }
+    .neg-list li:last-child { border-bottom: 0; }
+    .neg-list li strong { color: var(--fg); font-weight: 600; }
+
+    /* Break */
+    .break {
+      display: flex; align-items: center; justify-content: center;
+      margin: 3rem 0 2.5rem;
+      color: var(--fg-faint);
+      font-size: 11px; letter-spacing: 0.6em;
+    }
+
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.8em 0; }
+    .footer { font-size: 12.5px; color: var(--fg-faint); }
+
+    /* Reproducibility panel */
+    table.repro { margin: 1em 0 1.5em; }
+    table.repro th {
+      width: 7.5em; vertical-align: top; text-transform: none; letter-spacing: 0;
+      font-size: 13px; border-bottom: 1px solid var(--rule);
+    }
+    table.repro td { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    table.repro tr:last-child th { border-bottom: none; }
+
+    @media (max-width: 480px) {
+      .site-header { padding: 22px 20px 0; }
+      article { padding: 16px 20px 56px; }
+      h1 { font-size: 28px; }
+      .subtitle { font-size: 16px; }
+      .stat-row { grid-template-columns: 1fr; }
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+    <!-- PANES:HEAD:START -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" />
+  <link rel="preload" href="assets/fonts/readout.woff" as="font" type="font/woff" crossorigin />
+  <link rel="stylesheet" href="panes.css?v=19bf0b83" />
+  <script src="ascii.js?v=6f1f421a" defer></script>
+  <!-- PANES:HEAD:END -->
+</head>
+<body class="pn-body panes-post">
+  <!-- PANES:BAR:START -->
+  <div class="split split--inner">
+    <aside class="side">
+      <div class="side__pin">
+        <figure class="side__art">
+          <pre data-landscape data-rows="22" aria-hidden="true">                                             
+                                             
+                                             
+                                             
+                       ==                    
+                    -======                  
+                 :----=======                
+          ::::::::::----=======              
+   :::::----:::::,,,:::--=================   
+    :::-----:::::,..,,:--==================  
+     :::::::::::::,...,:-===-============    
+       ::::::::::::::,,<b>@</b><b>@</b>------========      
+         ,,,,,,,:::--======----------        
+           ,,,..,,::-======-------           
+             ,,...,:-====------              
+              :::,,,::::---                  
+                 ::::::                      
+                                             
+                                             
+                                             
+                                             
+                                             </pre>
+        </figure>
+        <p class="side__name"><a href="/">Stephen<br> Casella<span class="accent">_</span></a></p>
+        <p class="side__bio">I study open-weight LLMs as compressions of text, code, and biology, and extract latent algorithms, rules, and reusable structures from their internals.</p>
+        <nav class="side__nav" aria-label="Site">
+          <a href="research.html" aria-current="true">research</a>
+          <a href="projects.html">software</a>
+          <a href="/#contact">contact</a>
+        </nav>
+      </div>
+      <div class="side__links">
+        <a class="side__grid" href="blog_diversity.html" title="Pick a random integer between 1 and 100 — Qwen3-30B-A3B-Instruct put &gt;95% of its probability among the 100 candidate integers on 4, 42, and 47." aria-label="Pick a random integer between 1 and 100. Qwen3-30B-A3B-Instruct put more than 95% of its probability among the 100 candidate integers on three numbers: 4, 42, and 47. Read the write-up."><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></a>
+        <a href="https://github.com/scasella" rel="me">github.com/scasella</a>
+        <a href="https://huggingface.co/scasella91" rel="me">huggingface.co/scasella91</a>
+        <a href="https://www.linkedin.com/in/stevecasella/" rel="me">linkedin</a>
+      </div>
+    </aside>
+    <div class="split__main">
+      <p class="pn-status">
+        <a href="/">casella.dev</a>
+        <a href="/#flagships">flagships</a>
+        <a href="research.html">write-ups</a>
+        <a href="/#models">adapters</a>
+        <a href="projects.html">repos</a>
+        <a href="/#flagships">latest 2026-12-04</a>
+      </p>
+  <!-- PANES:BAR:END -->
+  <main class="post-main">
+  <article class="post">
+
+        <h1>Letting an agent optimize Dafny code under frozen specs</h1>
+<!-- PANES:META:START -->
+    <p class="post-byline">[ <time datetime="2026-09-24">2026-09-24</time> · updated <time datetime="2026-10-23">2026-10-23</time> ] // Dafny 4.11 · agent: Claude Opus 5.5 // 6 MIN READ</p>
+  <!-- PANES:META:END -->
+        <p class="subtitle">Before tackling real PyTorch GPU kernels, I ran a quick pilot to test a simple division of labor: let Claude Opus 5.5 freely rewrite four naive Dafny routines for speed, while Dafny’s formal verifier locks every edit to an untouched specification. Across four routines, the agent produced <strong>7 verified rewrites</strong>—rediscovering and formally proving binary search, Newton’s method, lookup-table popcount, single-pass run-length encoding, and merge sort—with up to a <strong>105× speedup</strong> on a held-out workload.</p>
+
+        <div class="tldr">
+          <span class="tldr-label">TL;DR</span>
+          <p>The hardest part of autonomous code optimization is trusting that a clever rewrite didn’t silently break edge cases. In this early pilot, I gave Claude Opus 5.5 four deliberately naive <a href="https://dafny.org/">Dafny</a> routines—integer square root (ISqrt), population count (popcount), run-length encoding (RLE), and sort—and let it rewrite only their implementations while a harness enforced a frozen spec, a 60-second verifier check, and a speedup gate.</p>
+          <p>Seven rewrites verified and passed every check for <strong>$18.12</strong> total in model calls, with <strong>zero speed-gate rejections</strong> (every early stop came from the verifier, not slow code). On held-out workloads the agent never saw, single-pass RLE hit <strong>105×</strong> (104.7×) over its naive start and merge sort reached up to <strong>44.5×</strong>.</p>
+        </div>
+
+        <div class="stat-row">
+          <div class="stat">
+            <span class="k">Verified rewrites</span>
+            <div class="v">7</div>
+            <div class="s">Across 4 routines · frozen specs</div>
+          </div>
+          <div class="stat">
+            <span class="k">Held-out RLE gain</span>
+            <div class="v">105×</div>
+            <div class="s">104.7× on 10,000 unseen ints</div>
+          </div>
+          <div class="stat">
+            <span class="k">Speed-gate rejections</span>
+            <div class="v">0</div>
+            <div class="s">Every early stop was the verifier</div>
+          </div>
+          <div class="stat">
+            <span class="k">Total model cost</span>
+            <div class="v">$18.12</div>
+            <div class="s">Claude Opus 5.5 across all rounds</div>
+          </div>
+        </div>
+
+        <h2 id="setup">Freezing the spec, freeing the implementation</h2>
+        <p>When you ask an LLM to speed up a function, test suites only check the inputs you thought to write. I wanted to see what happens when you replace tests with a formal contract: the agent can completely change the algorithm, data flow, and loop structure, as long as Dafny proves the new code satisfies the exact same postconditions for <em>every</em> possible input.</p>
+        <p>Each of the four routines was split into two files: a frozen <code>Spec.dfy</code> that could not change by a single byte, and an <code>Impl.dfy</code> that started deliberately naive and had to refine the contract. For sorting, the entire contract is two lines:</p>
+<pre><code>ensures Sorted(b)
+ensures multiset(b) == multiset(a)</code></pre>
+        <p>The output has to be sorted and contain the exact same multiset of elements as the input—nothing else about the algorithm is constrained.</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 01</span>Routines, frozen contracts, and naive starting points</div>
+          <table>
+            <thead>
+              <tr><th>Routine</th><th>Frozen contract (ensures)</th><th>Naive starting point</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>ISqrt(n)</td><td><code>r*r &lt;= n &lt; (r+1)*(r+1)</code></td><td>Count up from 0</td></tr>
+              <tr><td>Popcount(n)</td><td><code>c == Pop(n)</code> (recursive bit count)</td><td>Peel one bit at a time</td></tr>
+              <tr><td>RLE Encode(xs)</td><td><code>Decode(rs) == xs</code>, canonical runs</td><td>Rebuild output sequence on every element</td></tr>
+              <tr><td>Sort(a)</td><td>Sorted and identical multiset</td><td>Insertion sort on sequences, O(n<sup>2</sup>)</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>In each round (up to three rounds per routine), a fresh Claude Opus 5.5 instance edited a scratch copy of <code>Impl.dfy</code>—seeing only the spec, the current implementation, a description of the search workloads, and the latest timings, without direct access to Dafny or the benchmarks. A harness then ran four gates in order: reject any edit to <code>Spec.dfy</code> or any verification escape hatch (<code>assume</code>, <code>{:axiom}</code>, <code>{:verify false}</code>, <code>{:extern}</code>, <code>{:only}</code>, <code>expect</code>, <code>decreases *</code>); verify in Dafny 4.11 within a 60 s solver limit (up to three tries per round); compile to Python and verify output equality across every workload including held-out ones; and time seven interleaved repeats in fresh processes, accepting only if geometric-mean speedup on search workloads was at least 1.10× with no workload below 0.95×.</p>
+
+        <h2 id="accepted">Seven verified rewrites across four routines</h2>
+        <p>Every single time Claude produced code that Dafny accepted, it sailed straight through the speed gate:</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 02</span>Verified rewrites and final speedups against each naive start</div>
+          <table>
+            <thead>
+              <tr><th>Routine</th><th>Rounds</th><th>Verified progression</th><th>Search</th><th>Held-out</th><th class="num">Cost</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>ISqrt</td><td>3 / 3</td><td>Binary search → Newton → comparison tree + Newton</td><td>500×, 4,190×</td><td>437×, 24,856×; tiny 0.97×</td><td class="num">$0.66</td></tr>
+              <tr><td>Popcount</td><td>2 / 3</td><td>8 bits/step → lookup table</td><td>2.55×, 3.19×</td><td>14.4×, 10.4×; small 0.76×</td><td class="num">$13.97</td></tr>
+              <tr class="highlight"><td>RLE</td><td>1 / 3</td><td>Scan ahead, emit whole runs</td><td>35.3×, 19.6×</td><td>104.7×, 4.39×, 4.33×</td><td class="num">$1.13</td></tr>
+              <tr class="highlight"><td>Sort</td><td>1 / 3</td><td>Insertion sort → merge sort</td><td>10.95×, 3.47×</td><td>44.5×, 13.6×, 3.81×; 5-elem 1.07×</td><td class="num">$2.36</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>What stood out to me wasn’t that Claude knew merge sort, binary search, or single-pass run-length encoding—any frontier model can name those algorithms. What felt genuinely exciting was watching it write the <em>loop invariants</em> and <em>helper lemmas</em> needed to convince Dafny’s SMT solver that those rewrites preserve the frozen spec on every input. Both the single-pass RLE rewrite (which scans ahead and appends each complete run at once instead of rebuilding the sequence per element) and the full merge sort verified on the very first attempt.</p>
+        <p>Notice also where the loop stopped: zero candidates were rejected for being too slow. Every early stop came from the verifier—real proof errors on RLE round 2, and 60-second solver timeouts on the final attempts of popcount round 3 (which accounted for about $12 of the $18.12 total spend) and sort round 2. In fact, when I reran sort round 2 afterward with a 300-second solver limit, it verified cleanly (though it stayed rejected under the fixed rules).</p>
+
+        <h2 id="held-out">Holding up on unseen workloads</h2>
+        <p>To check whether the agent was genuinely improving the algorithm rather than overfitting to the search inputs, every accepted rewrite was also timed afterward on held-out workloads with different sizes and distributions that the agent never saw. Here is the full breakdown for RLE and Sort:</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 03</span>RLE and Sort speedups across search and held-out workloads</div>
+          <table>
+            <thead>
+              <tr><th>Routine</th><th>Workload</th><th>Shown to agent</th><th class="num">Median speedup</th><th class="num">7-run range</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>RLE</td><td>3,000 ints, avg run length 8</td><td>yes</td><td class="num">35.3×</td><td class="num">23.8–40.7×</td></tr>
+              <tr><td>RLE</td><td>3,000 ints, ~10 runs</td><td>yes</td><td class="num">19.6×</td><td class="num">18.8–21.5×</td></tr>
+              <tr class="highlight"><td>RLE</td><td>10,000 ints, avg run length 4</td><td>no</td><td class="num">104.7×</td><td class="num">74.7–117.2×</td></tr>
+              <tr><td>RLE</td><td>300 sequences of 20 ints</td><td>no</td><td class="num">4.39×</td><td class="num">1.91–8.10×</td></tr>
+              <tr><td>RLE</td><td>3,000 ints, no equal neighbors</td><td>no</td><td class="num">4.33×</td><td class="num">1.57–7.11×</td></tr>
+              <tr><td>Sort</td><td>3 lists of 1,000 random ints</td><td>yes</td><td class="num">10.95×</td><td class="num">7.02–13.72×</td></tr>
+              <tr><td>Sort</td><td>20 lists of 300 random ints</td><td>yes</td><td class="num">3.47×</td><td class="num">1.85–5.37×</td></tr>
+              <tr class="highlight"><td>Sort</td><td>2,000 ints, already sorted</td><td>no</td><td class="num">44.5×</td><td class="num">17.4–50.0×</td></tr>
+              <tr><td>Sort</td><td>2,000 ints from {0..4}</td><td>no</td><td class="num">13.6×</td><td class="num">10.5–24.5×</td></tr>
+              <tr><td>Sort</td><td>2,000 ints, reverse-sorted</td><td>no</td><td class="num">3.81×</td><td class="num">2.48–5.12×</td></tr>
+              <tr><td>Sort</td><td>2,000 lists of 5 random ints</td><td>no</td><td class="num">1.07×</td><td class="num">0.73–1.17×</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <p>The held-out workloads also surfaced an important reminder: a formal proof guarantees identical <em>outputs</em>, not uniform <em>speed</em> across every input size. Because tiny inputs weren’t in the search set, ISqrt’s first rewrite (binary search) slowed tiny inputs (0–100) to 0.44× before later rounds recovered to 0.97×, popcount’s multi-bit and lookup-table steps slowed inputs below 256 down to 0.76×, and ISqrt’s third round hard-coded a verified comparison tree sized specifically to the search range (~1.7×10<sup>10</sup>).</p>
+
+        <h2 id="takeaway">From a naive pilot to real GPU kernels</h2>
+        <p>Keep the baseline clearly in mind: this was an early pilot starting from deliberately slow Dafny code compiled to Python, so the headline multipliers mostly reflect replacing O(n<sup>2</sup>) or linear-scan baselines rather than beating production libraries—Python’s C-backed built-ins (<code>math.isqrt</code>, <code>int.bit_count</code>, <code>itertools.groupby</code>, and <code>sorted</code>) remain 5× to 7,400× faster than every compiled Dafny version. Each routine also ran once on a shared machine (with Dafny’s Python backend trusted), and the pilot harness and sources aren’t published.</p>
+        <p>Even so, the pilot proved the core workflow worked cleanly—and set up the exact question I wanted to answer next: what happens when you point this same loop (agents propose rewrites, a proof assistant enforces correctness) at real code emitted by a mature compiler? That became my next two posts: <a href="blog_pytorch_narrowing.html">cutting a compiled PyTorch workload’s runtime by 26% with Lean 4</a>, and <a href="blog_certified_narrowing.html">generalizing that proof into a Lean 4 checker that certified 25 PyTorch GPU kernels</a>.</p>
+
+        <h2 id="reproducibility">Reproducibility</h2>
+        <table class="repro">
+          <tbody>
+            <tr><th scope="row">Model</th><td>Claude Opus 5.5 via <code>claude -p</code> (Read, Edit, Write, Glob, Grep only).</td></tr>
+            <tr><th scope="row">Setup</th><td>Dafny 4.11 (60 s solver limit), up to 3 proof attempts/round and 3 rounds/routine; 7 interleaved timing repeats in fresh processes.</td></tr>
+            <tr><th scope="row">Benchmarks</th><td>Four routines (ISqrt, popcount, RLE, sort) with seeded search workloads (≥ 1.10× geomean gate, none &lt; 0.95×) and unseen held-out workloads.</td></tr>
+            <tr><th scope="row">Status</th><td>Early internal pilot; harness, Dafny sources, and run logs are not published (single optimization run per routine).</td></tr>
+          </tbody>
+        </table>
+
+
+            <!-- PANES:NEXT:START -->
+    <nav class="post-next" aria-label="More research">
+      <a href="blog_diversity.html"><span>next →</span><span>Breaking an LLM’s favorite-number habit in 50 RL steps</span></a>
+      <a class="post-next__all" href="research.html">← all research</a>
+    </nav>
+  <!-- PANES:NEXT:END -->
+  </article>
+  </main>
+  <!-- PANES:FOOT:START -->
+    <footer class="pn-foot">
+      <p>Personal projects. Not affiliated with or endorsed by my employer. No employer data, infrastructure, or confidential information used.</p>
+    </footer>
+    </div>
+  </div>
+  <!-- PANES:FOOT:END -->
+</body>
+</html>

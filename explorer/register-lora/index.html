@@ -1,0 +1,286 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>RegisterLoRA WebGPU — Qwen3.5-0.8B live 16 KiB working memory · Stephen Casella</title>
+    <meta
+      name="description"
+      content="Live in-browser WebGPU demo of RegisterLoRA on frozen Qwen3.5-0.8B (4-bit): stream multi-thousand-token haystacks with 0 B KV cache carried and recall exact file state from 16.04 KiB."
+    />
+    <meta name="author" content="Stephen Casella" />
+    <meta name="theme-color" content="#17160c" />
+    <link rel="canonical" href="https://casella.dev/explorer/register-lora/" />
+    <link rel="icon" href="../../favicon.svg" type="image/svg+xml" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap"
+    />
+    <link rel="preload" href="../../assets/fonts/readout.woff" as="font" type="font/woff" crossorigin />
+    <link rel="stylesheet" href="../../panes.css" />
+    <link rel="stylesheet" href="style.css" />
+    <script src="../../ascii.js" defer></script>
+  </head>
+  <body class="pn-body">
+    <div class="split">
+      <aside class="side">
+        <div class="side__pin">
+          <figure class="side__art">
+            <pre data-landscape data-rows="22" aria-hidden="true">                                             
+                                             
+                                             
+                                             
+                       ==                    
+                    -======                  
+                 :----=======                
+          ::::::::::----=======              
+   :::::----:::::,,,:::--=================   
+    :::-----:::::,..,,:--==================  
+     :::::::::::::,...,:-===-============    
+       ::::::::::::::,,<b>@</b><b>@</b>------========      
+         ,,,,,,,:::--======----------        
+           ,,,..,,::-======-------           
+             ,,...,:-====------              
+              :::,,,::::---                  
+                 ::::::                      
+                                             
+                                             
+                                             
+                                             
+                                             </pre>
+          </figure>
+          <p class="side__name"><a href="../../">Stephen<br />Casella<span class="accent">_</span></a></p>
+          <p class="side__bio">
+            I study open-weight LLMs as compressions of text, code, and biology, and extract latent algorithms, rules, and reusable structures from their internals.
+          </p>
+          <nav class="side__nav" aria-label="Site">
+            <a href="../../research.html" aria-current="page">research</a>
+            <a href="../../projects.html">software</a>
+            <a href="../../#contact">contact</a>
+          </nav>
+        </div>
+        <div class="side__links">
+          <a
+            class="side__grid"
+            href="../../blog_diversity.html"
+            title="Pick a random integer between 1 and 100 — Qwen3-30B-A3B-Instruct put >95% of its probability on 4, 42, and 47."
+            aria-label="Read the random-number diversity write-up."
+          ><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></a>
+          <a href="https://github.com/scasella" rel="me">github.com/scasella</a>
+          <a href="https://huggingface.co/scasella91" rel="me">huggingface.co/scasella91</a>
+          <a href="https://www.linkedin.com/in/stevecasella/" rel="me">linkedin</a>
+        </div>
+      </aside>
+
+      <div class="split__main rl-main">
+        <p class="pn-status">
+          <a href="../../">casella.dev</a>
+          <a href="../../#register-lora">register-lora</a>
+          <a href="https://github.com/scasella/register-lora" target="_blank" rel="noopener">github</a>
+          <a href="https://doi.org/10.5281/zenodo.24848746" target="_blank" rel="noopener">zenodo preprint</a>
+          <span>webgpu · qwen3.5-0.8b</span>
+        </p>
+
+        <main class="flow rl-flow">
+          <!-- Lead & Model Loader -->
+          <section class="rl-intro" aria-labelledby="demo-title">
+            <h2 class="label"><span>live webgpu instrument</span><span class="label__aside">qwen3.5-0.8b · 16.04 kib</span></h2>
+            <div class="rl-hero">
+              <div class="rl-hero__copy">
+                <h1 class="rl-title" id="demo-title">Needle-in-a-haystack working memory in 16 KiB</h1>
+                <p id="status-line" class="rl-dek">
+                  Runs frozen <code>Qwen3.5-0.8B</code> (4-bit, 424 MB streamed from Hugging Face and cached in OPFS) alongside the 290K-parameter RegisterLoRA adapter in pure WebGPU WGSL. Base KV cache is evicted to <code>0 B</code> after every chunk.
+                </p>
+              </div>
+              <div class="rl-hero__act">
+                <button id="btn-load" class="rl-btn rl-btn--primary" type="button">Load model in WebGPU</button>
+                <div id="load-progress" class="rl-prog" hidden>
+                  <div class="rl-prog__meta">
+                    <span id="load-label">Downloading weights...</span>
+                    <span id="load-pct" class="tabular">0%</span>
+                  </div>
+                  <div class="rl-prog__track">
+                    <div id="load-fill" class="rl-prog__fill"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div id="webgpu-warning" class="rl-error" hidden></div>
+          </section>
+
+          <!-- Live Readout Strip -->
+          <section class="rl-section" aria-label="Live telemetry">
+            <ul class="rl-readouts">
+              <li class="rl-readout">
+                <span id="m-tokens" class="rl-readout__fig tabular">0</span>
+                <span class="rl-readout__lbl">tokens ingested</span>
+              </li>
+              <li class="rl-readout">
+                <span id="m-state" class="rl-readout__fig rl-readout__fig--accent tabular">16.04 KiB</span>
+                <span class="rl-readout__lbl">carried state</span>
+              </li>
+              <li class="rl-readout">
+                <span id="m-kv" class="rl-readout__fig tabular">0 B</span>
+                <span class="rl-readout__lbl">kv cache kept</span>
+              </li>
+              <li class="rl-readout">
+                <span id="m-speed" class="rl-readout__fig tabular">--</span>
+                <span class="rl-readout__lbl">ingest speed</span>
+              </li>
+            </ul>
+          </section>
+
+          <!-- 2-Column Instrument Bench -->
+          <section class="rl-section rl-bench" aria-label="Haystack workbench">
+            <!-- Left: Haystack & Needle Controls -->
+            <div class="rl-col rl-col--ctrl">
+              <h2 class="label"><span>haystack stream</span><span id="horizon-chunks" class="label__aside tabular">24 chunks</span></h2>
+
+              <div class="rl-field">
+                <div class="rl-field__head">
+                  <label for="horizon-seg">Context length</label>
+                  <span class="rl-quiet">zero-shot scaling</span>
+                </div>
+                <div id="horizon-seg" class="rl-seg" role="radiogroup" aria-label="Target context length">
+                  <button type="button" role="radio" aria-checked="true" data-tokens="1000">1K</button>
+                  <button type="button" role="radio" aria-checked="false" data-tokens="4000">4K</button>
+                  <button type="button" role="radio" aria-checked="false" data-tokens="8000">8K</button>
+                  <button type="button" role="radio" aria-checked="false" data-tokens="16000">16K</button>
+                  <button type="button" role="radio" aria-checked="false" data-tokens="32000">32K</button>
+                </div>
+              </div>
+
+              <div class="rl-field">
+                <div class="rl-field__head">
+                  <label for="depth-slider">Needle depth</label>
+                  <span id="depth-label" class="rl-quiet tabular">10% (chunk 2/24)</span>
+                </div>
+                <input id="depth-slider" class="rl-range" type="range" min="5" max="85" step="5" value="10" />
+                <div class="rl-range__ends">
+                  <span>early</span>
+                  <span>middle</span>
+                  <span>recent</span>
+                </div>
+              </div>
+
+              <div class="rl-field">
+                <div class="rl-field__head">
+                  <span>Planted file edits</span>
+                  <span id="needle-count" class="rl-quiet tabular">2 source files</span>
+                </div>
+                <div id="needle-list" class="rl-checks">
+                  <label class="rl-check">
+                    <input type="checkbox" value="pkg/cache.go" checked />
+                    <span class="rl-check__file">pkg/cache.go</span>
+                    <span class="rl-check__tag">source</span>
+                  </label>
+                  <label class="rl-check">
+                    <input type="checkbox" value="pkg/worker.go" checked />
+                    <span class="rl-check__file">pkg/worker.go</span>
+                    <span class="rl-check__tag">source</span>
+                  </label>
+                  <label class="rl-check">
+                    <input type="checkbox" value="net/socket.rs" />
+                    <span class="rl-check__file">net/socket.rs</span>
+                    <span class="rl-check__tag">source</span>
+                  </label>
+                  <label class="rl-check">
+                    <input type="checkbox" value="services/billing.py" />
+                    <span class="rl-check__file">services/billing.py</span>
+                    <span class="rl-check__tag">source</span>
+                  </label>
+                </div>
+                <label class="rl-check rl-check--extra">
+                  <input id="opt-dup" type="checkbox" checked />
+                  <span>Include duplicate edit + <code>SECURITY.md</code> doc distractor</span>
+                </label>
+              </div>
+
+              <div class="rl-run">
+                <button id="btn-run" class="rl-btn rl-btn--primary" type="button" disabled>Stream haystack &amp; query</button>
+                <button id="btn-stop" class="rl-btn rl-btn--ghost" type="button" hidden>Stop</button>
+              </div>
+
+              <p class="rl-note">
+                Trained strictly on short 1.2K to 2K streams (<code>qwen35_08b_coding_s101</code>) and evaluated zero-shot here with zero KV carried across chunks.
+              </p>
+            </div>
+
+            <!-- Right: Live Scratchpad & Side-by-Side Recall -->
+            <div class="rl-col rl-col--out">
+              <h2 class="label"><span>stream &amp; 4-head scratchpad</span><span id="stream-progress-txt" class="label__aside tabular">idle</span></h2>
+
+              <div id="timeline-bar" class="rl-timeline" aria-label="Haystack chunk timeline"></div>
+              <div id="chunk-preview" class="rl-preview">Load the model to stream chunks through Qwen3.5-0.8B on WebGPU.</div>
+
+              <div class="rl-heads" aria-label="Associative memory heads">
+                <div class="rl-head">
+                  <div class="rl-head__meta"><span>head 0</span><span id="h0-occ" class="tabular">0.00</span></div>
+                  <div class="rl-head__track"><div id="h0-bar" class="rl-head__fill"></div></div>
+                </div>
+                <div class="rl-head">
+                  <div class="rl-head__meta"><span>head 1</span><span id="h1-occ" class="tabular">0.00</span></div>
+                  <div class="rl-head__track"><div id="h1-bar" class="rl-head__fill"></div></div>
+                </div>
+                <div class="rl-head">
+                  <div class="rl-head__meta"><span>head 2</span><span id="h2-occ" class="tabular">0.00</span></div>
+                  <div class="rl-head__track"><div id="h2-bar" class="rl-head__fill"></div></div>
+                </div>
+                <div class="rl-head">
+                  <div class="rl-head__meta"><span>head 3</span><span id="h3-occ" class="tabular">0.00</span></div>
+                  <div class="rl-head__track"><div id="h3-bar" class="rl-head__fill"></div></div>
+                </div>
+              </div>
+
+              <div class="rl-query-block">
+                <div class="rl-query-head">
+                  <h2 class="label rl-label-sub"><span>query 16 kib state</span></h2>
+                  <div class="rl-io">
+                    <button id="btn-save-state" class="rl-link" type="button" disabled>save .safetensors</button>
+                    <span class="rl-quiet" aria-hidden="true">·</span>
+                    <label class="rl-link" for="input-load-state">load state</label>
+                    <input id="input-load-state" type="file" accept=".safetensors" hidden />
+                  </div>
+                </div>
+
+                <div class="rl-qbar">
+                  <div id="target-seg" class="rl-seg rl-seg--files" role="radiogroup" aria-label="File to query">
+                    <button type="button" role="radio" aria-checked="true" data-file="pkg/cache.go">pkg/cache.go</button>
+                    <button type="button" role="radio" aria-checked="false" data-file="pkg/worker.go">pkg/worker.go</button>
+                    <button type="button" role="radio" aria-checked="false" data-file="SECURITY.md">SECURITY.md</button>
+                    <button type="button" role="radio" aria-checked="false" data-file="pkg/queue.go">pkg/queue.go</button>
+                  </div>
+                  <button id="btn-query" class="rl-btn rl-btn--ghost" type="button" disabled>Query</button>
+                </div>
+
+                <div class="rl-compare">
+                  <div class="rl-out">
+                    <div class="rl-out__head">
+                      <span class="rl-out__title">RegisterLoRA (16 KiB)</span>
+                      <span id="verdict-rl" class="rl-verdict"></span>
+                    </div>
+                    <pre id="out-rl" class="rl-code">Waiting for stream...</pre>
+                    <div id="meta-rl" class="rl-meta tabular"></div>
+                  </div>
+
+                  <div class="rl-out">
+                    <div class="rl-out__head">
+                      <span class="rl-out__title">Stock Zero-KV</span>
+                      <span id="verdict-base" class="rl-verdict"></span>
+                    </div>
+                    <pre id="out-base" class="rl-code">Waiting for stream...</pre>
+                    <div id="meta-base" class="rl-meta tabular"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

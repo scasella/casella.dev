@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cutting a compiled PyTorch workload’s runtime by 26% with Lean 4 | Stephen Casella</title>
+  <meta name="description" content="How I gave Claude Opus 5.5 agents a dynamic-shape PyTorch Inductor workload on an NVIDIA L4, watched them pivot from a dead-end custom division kernel to narrowing 64-bit size arguments to 32-bit, proved it exact in Lean 4, and cut runtime by 26%." />
+  <meta name="author" content="Stephen Casella" />
+  <meta name="robots" content="index, follow" />
+  <meta name="theme-color" content="#17160c" />
+  <link rel="canonical" href="https://casella.dev/blog_pytorch_narrowing.html" />
+  <meta property="og:site_name" content="Stephen Casella" />
+  <meta property="og:title" content="Cutting a compiled PyTorch workload’s runtime by 26% with Lean 4" />
+  <meta property="og:description" content="Giving AI agents a dynamic-shape torch.compile workload on an NVIDIA L4 led to a clean compiler insight: narrowing seven 64-bit size arguments to 32-bit, proving overflow impossible in Lean 4, and cutting runtime by 26% (1.349×)." />
+  <meta property="og:type" content="article" />
+  <meta property="og:url" content="https://casella.dev/blog_pytorch_narrowing.html" />
+  <meta property="og:image" content="https://casella.dev/assets/og/blog_pytorch_narrowing.png" />
+  <meta property="og:image:secure_url" content="https://casella.dev/assets/og/blog_pytorch_narrowing.png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Share card for the write-up: A Lean proof let agents cut a compiled PyTorch workload’s runtime by 26%." />
+  <meta property="article:author" content="Stephen Casella" />
+  <meta property="article:published_time" content="2026-09-26" />
+  <meta property="article:modified_time" content="2026-10-23" />
+  <meta property="article:tag" content="AI agents" />
+  <meta property="article:tag" content="Lean" />
+  <meta property="article:tag" content="PyTorch" />
+  <meta property="article:tag" content="torch.compile" />
+  <meta property="article:tag" content="Triton" />
+  <meta property="article:tag" content="formal verification" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Cutting a compiled PyTorch workload’s runtime by 26% with Lean 4" />
+  <meta name="twitter:description" content="Giving AI agents a dynamic-shape torch.compile workload on an NVIDIA L4 led to a clean compiler insight: narrowing seven 64-bit size arguments to 32-bit, proving overflow impossible in Lean 4, and cutting runtime by 26% (1.349×)." />
+  <meta name="twitter:image" content="https://casella.dev/assets/og/blog_pytorch_narrowing.png" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-2RSWDWW67D"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+
+    gtag('config', 'G-2RSWDWW67D');
+  </script>
+  <script type="application/ld+json">
+    {
+      "@context": "https://schema.org",
+      "@type": "BlogPosting",
+      "headline": "Cutting a compiled PyTorch workload’s runtime by 26% with Lean 4",
+      "description": "How I gave Claude Opus 5.5 agents a dynamic-shape PyTorch Inductor workload on an NVIDIA L4, watched them pivot from a dead-end custom division kernel to narrowing 64-bit size arguments to 32-bit, proved it exact in Lean 4, and cut runtime by 26%.",
+      "url": "https://casella.dev/blog_pytorch_narrowing.html",
+      "mainEntityOfPage": "https://casella.dev/blog_pytorch_narrowing.html",
+      "image": "https://casella.dev/assets/og/blog_pytorch_narrowing.png",
+      "datePublished": "2026-09-26",
+      "dateModified": "2026-10-23",
+      "author": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/",
+        "sameAs": [
+          "https://github.com/scasella",
+          "https://www.linkedin.com/in/stevecasella/"
+        ]
+      },
+      "publisher": {
+        "@type": "Person",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "isPartOf": {
+        "@type": "WebSite",
+        "name": "Stephen Casella",
+        "url": "https://casella.dev/"
+      },
+      "keywords": [
+        "PyTorch Inductor",
+        "torch.compile",
+        "Triton",
+        "Lean 4",
+        "formal verification",
+        "integer narrowing",
+        "AI agents",
+        "Claude Opus 5.5",
+        "GPU kernels"
+      ],
+      "codeRepository": "https://github.com/scasella/veritile-narrow-cat"
+    }
+  </script>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg:           #fafaf8;
+      --paper:        #ffffff;
+      --fg:           #222;
+      --fg-mute:      #555;
+      --fg-faint:     #8a8a85;
+      --rule:         #e2e2dd;
+      --hi:           #f3f2ec;
+      --link:         #1a5fb4;
+      --link-visited: #5a3aa3;
+      --font-sans:    'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      --font-mono:    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--fg);
+      font-family: var(--font-sans);
+      font-size: 16.5px;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    ::selection { background: rgba(0,0,0,0.08); color: inherit; }
+
+    .site-header {
+      max-width: 720px; margin: 0 auto; padding: 28px 24px 0;
+      display: flex; justify-content: space-between; align-items: baseline;
+      font-size: 13px; color: var(--fg-mute);
+    }
+    .site-header a {
+      color: var(--fg-mute); text-decoration: none;
+      border-bottom: 1px dotted var(--fg-faint); padding-bottom: 1px;
+    }
+    .site-header a:hover { color: var(--fg); border-bottom-color: var(--fg); }
+
+    article {
+      max-width: 720px;
+      margin: 0 auto;
+      padding: 24px 24px 64px;
+    }
+    .meta, .date {
+      color: var(--fg-faint); font-size: 13px;
+      margin-bottom: 8px; text-transform: none; letter-spacing: 0;
+    }
+
+    h1 {
+      font-size: 32px; line-height: 1.22; font-weight: 600;
+      margin: 0 0 10px; letter-spacing: -0.01em; color: #111;
+    }
+    .subtitle {
+      color: var(--fg-mute); font-size: 17px; font-weight: 400;
+      line-height: 1.5; margin: 0 0 24px;
+    }
+    h2 {
+      font-size: 22px; font-weight: 600; line-height: 1.3;
+      margin: 1.9em 0 0.5em; letter-spacing: -0.005em; color: #111;
+    }
+    h3 { font-size: 17px; font-weight: 600; margin: 1.5em 0 0.35em; }
+
+    p { margin: 0 0 0.9em; }
+    ul, ol { margin: 0 0 1em; padding-left: 1.4em; }
+    li { margin-bottom: 0.35em; }
+    li::marker { color: var(--fg-faint); }
+
+    a { color: var(--link); text-decoration: underline; text-decoration-color: rgba(26,95,180,0.4); }
+    a:visited { color: var(--link-visited); }
+    a:hover { text-decoration-color: var(--link); }
+
+    code {
+      font-family: var(--font-mono); font-size: 0.85em;
+      background: var(--hi); padding: 1px 5px; border-radius: 3px;
+    }
+    pre {
+      background: var(--hi); padding: 14px 18px; border-radius: 8px;
+      overflow-x: auto; margin: 1em 0; font-size: 13px; line-height: 1.55;
+      white-space: pre-wrap; word-break: break-word;
+    }
+    pre code { background: none; padding: 0; border-radius: 0; font-size: inherit; }
+    strong { font-weight: 600; color: var(--fg); }
+    em { font-style: italic; }
+
+    blockquote {
+      margin: 1em 0; padding: 6px 0 6px 18px;
+      border-left: 3px solid var(--rule); color: var(--fg-mute);
+    }
+    blockquote p { font-size: 15.5px; margin: 0; }
+
+    /* Paper links / pill button */
+    .paper-links {
+      display: flex; align-items: center; gap: 0.75rem;
+      margin: 18px 0 8px; flex-wrap: wrap;
+    }
+    .paper-links .btn-pill {
+      font-size: 13px; line-height: 1; color: var(--fg);
+      text-decoration: none; background: var(--paper);
+      border: 1px solid var(--rule); border-radius: 999px;
+      padding: 0.55rem 0.95rem 0.65rem;
+      transition: background 200ms ease;
+    }
+    .paper-links .btn-pill:hover { background: var(--hi); }
+
+    /* TL;DR */
+    .tldr {
+      margin: 1.2em 0 1.6em;
+      padding: 14px 18px;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 6px;
+      font-size: 15.5px;
+    }
+    .tldr-label, .tldr .label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .tldr p { font-size: 15.5px; line-height: 1.6; color: var(--fg); margin: 0; }
+    .tldr p + p { margin-top: 0.6em; }
+
+    /* Callout */
+    .callout {
+      margin: 1.5em 0; padding: 14px 18px;
+      background: var(--hi); border-radius: 6px;
+    }
+    .callout-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.18em; text-transform: uppercase;
+      color: var(--fg-mute); margin-bottom: 8px;
+    }
+    .callout p { font-size: 15px; line-height: 1.55; color: var(--fg); margin: 0; }
+
+    /* Stat row */
+    .stat-row {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 0;
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+      border-bottom: 1px solid var(--rule);
+    }
+    @media (min-width: 600px) {
+      .stat-row { grid-template-columns: repeat(4, 1fr); }
+    }
+    .stat {
+      padding: 16px 18px;
+      border-right: 1px solid var(--rule);
+    }
+    .stat:first-child { padding-left: 0; }
+    .stat:last-child { border-right: 0; }
+    @media (max-width: 599px) {
+      .stat:nth-child(2n) { border-right: 0; }
+      .stat:nth-child(n+3) { border-top: 1px solid var(--rule); }
+    }
+    .stat .k {
+      display: block;
+      font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .stat .v {
+      font-size: 22px; font-weight: 600; color: var(--fg);
+      line-height: 1.1; letter-spacing: -0.01em;
+    }
+    .stat .s {
+      font-size: 12px; color: var(--fg-faint);
+      margin-top: 6px; line-height: 1.4;
+    }
+
+    /* Mode grid */
+    .mode-grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+      margin: 1.5em 0;
+    }
+    @media (min-width: 600px) { .mode-grid { grid-template-columns: repeat(2, 1fr); } }
+    .mode-card {
+      background: var(--paper);
+      border-radius: 8px;
+      padding: 16px 18px;
+      border: 1px solid var(--rule);
+    }
+    .mode-card .tag {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 8px;
+    }
+    .mode-card .t {
+      display: block;
+      font-size: 16px; font-weight: 600; color: var(--fg);
+      margin-bottom: 6px; letter-spacing: -0.005em;
+    }
+    .mode-card .desc {
+      font-size: 14px; line-height: 1.5; color: var(--fg-mute);
+    }
+
+    /* Table */
+    .table-wrap { margin: 1.5em 0; }
+    .table-label {
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin-bottom: 10px;
+    }
+    .table-label .id { color: var(--fg); margin-right: 12px; }
+    table {
+      width: 100%; border-collapse: collapse; font-size: 14px;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 8px 12px 8px 0; text-align: left;
+      border-bottom: 1px solid var(--rule); color: var(--fg);
+    }
+    th {
+      font-weight: 600; color: var(--fg-mute);
+      font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em;
+      border-bottom: 1px solid var(--fg-mute);
+    }
+    td.num { text-align: right; white-space: nowrap; }
+    td.pos { color: var(--fg); }
+    td.neg { color: var(--fg-faint); }
+    tr:last-child td { border-bottom: none; }
+    tr.highlight td { background: var(--hi); }
+    tr.totals td { border-top: 1px solid var(--fg-mute); }
+
+    /* Figure / chart */
+    figure.chart, figure { margin: 1.6em 0; }
+    figure svg, figure.chart svg {
+      display: block; width: 100%; height: auto;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 4px;
+    }
+    figcaption {
+      font-size: 13px; color: var(--fg-mute);
+      line-height: 1.5; margin-top: 10px;
+    }
+    figcaption strong { color: var(--fg); font-weight: 500; }
+    @media (min-width: 960px) {
+      article > figure.chart, .body-main > figure.chart {
+        width: min(1100px, calc(100vw - 3rem));
+        max-width: none;
+        margin-left: 50%;
+        transform: translateX(-50%);
+      }
+    }
+
+    /* Neg list */
+    .neg-list {
+      margin: 1.5em 0;
+      border-top: 1px solid var(--rule);
+    }
+    .neg-list-label {
+      display: block;
+      font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+      color: var(--fg-faint); margin: 14px 0 6px;
+    }
+    .neg-list ul { list-style: none; padding: 0; margin: 0; }
+    .neg-list li {
+      padding: 14px 0; border-bottom: 1px solid var(--rule);
+      font-size: 15px; line-height: 1.6; color: var(--fg-mute);
+      margin-bottom: 0;
+    }
+    .neg-list li:last-child { border-bottom: 0; }
+    .neg-list li strong { color: var(--fg); font-weight: 600; }
+
+    /* Break */
+    .break {
+      display: flex; align-items: center; justify-content: center;
+      margin: 3rem 0 2.5rem;
+      color: var(--fg-faint);
+      font-size: 11px; letter-spacing: 0.6em;
+    }
+
+    hr { border: 0; border-top: 1px solid var(--rule); margin: 1.8em 0; }
+    .footer { font-size: 12.5px; color: var(--fg-faint); }
+
+    /* Reproducibility panel */
+    table.repro { margin: 1em 0 1.5em; }
+    table.repro th {
+      width: 7.5em; vertical-align: top; text-transform: none; letter-spacing: 0;
+      font-size: 13px; border-bottom: 1px solid var(--rule);
+    }
+    table.repro td { font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+    table.repro tr:last-child th { border-bottom: none; }
+
+    @media (max-width: 480px) {
+      .site-header { padding: 22px 20px 0; }
+      article { padding: 16px 20px 56px; }
+      h1 { font-size: 28px; }
+      .subtitle { font-size: 16px; }
+      .stat-row { grid-template-columns: 1fr; }
+      .mode-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+    <!-- PANES:HEAD:START -->
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:ital,wght@0,400;0,500;0,600;1,400&display=swap" />
+  <link rel="preload" href="assets/fonts/readout.woff" as="font" type="font/woff" crossorigin />
+  <link rel="stylesheet" href="panes.css?v=19bf0b83" />
+  <script src="ascii.js?v=6f1f421a" defer></script>
+  <!-- PANES:HEAD:END -->
+</head>
+<body class="pn-body panes-post">
+  <!-- PANES:BAR:START -->
+  <div class="split split--inner">
+    <aside class="side">
+      <div class="side__pin">
+        <figure class="side__art">
+          <pre data-landscape data-rows="22" aria-hidden="true">                                             
+                                             
+                                             
+                                             
+                       ==                    
+                    -======                  
+                 :----=======                
+          ::::::::::----=======              
+   :::::----:::::,,,:::--=================   
+    :::-----:::::,..,,:--==================  
+     :::::::::::::,...,:-===-============    
+       ::::::::::::::,,<b>@</b><b>@</b>------========      
+         ,,,,,,,:::--======----------        
+           ,,,..,,::-======-------           
+             ,,...,:-====------              
+              :::,,,::::---                  
+                 ::::::                      
+                                             
+                                             
+                                             
+                                             
+                                             </pre>
+        </figure>
+        <p class="side__name"><a href="/">Stephen<br> Casella<span class="accent">_</span></a></p>
+        <p class="side__bio">I study open-weight LLMs as compressions of text, code, and biology, and extract latent algorithms, rules, and reusable structures from their internals.</p>
+        <nav class="side__nav" aria-label="Site">
+          <a href="research.html" aria-current="true">research</a>
+          <a href="projects.html">software</a>
+          <a href="/#contact">contact</a>
+        </nav>
+      </div>
+      <div class="side__links">
+        <a class="side__grid" href="blog_diversity.html" title="Pick a random integer between 1 and 100 — Qwen3-30B-A3B-Instruct put &gt;95% of its probability among the 100 candidate integers on 4, 42, and 47." aria-label="Pick a random integer between 1 and 100. Qwen3-30B-A3B-Instruct put more than 95% of its probability among the 100 candidate integers on three numbers: 4, 42, and 47. Read the write-up."><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i class="on"></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></a>
+        <a href="https://github.com/scasella" rel="me">github.com/scasella</a>
+        <a href="https://huggingface.co/scasella91" rel="me">huggingface.co/scasella91</a>
+        <a href="https://www.linkedin.com/in/stevecasella/" rel="me">linkedin</a>
+      </div>
+    </aside>
+    <div class="split__main">
+      <p class="pn-status">
+        <a href="/">casella.dev</a>
+        <a href="/#flagships">flagships</a>
+        <a href="research.html">write-ups</a>
+        <a href="/#models">adapters</a>
+        <a href="projects.html">repos</a>
+        <a href="/#flagships">latest 2026-12-04</a>
+      </p>
+  <!-- PANES:BAR:END -->
+  <main class="post-main">
+  <article class="post">
+
+<h1>Cutting a compiled PyTorch workload’s runtime by 26% with Lean 4</h1>
+<!-- PANES:META:START -->
+    <p class="post-byline">[ <time datetime="2026-09-26">2026-09-26</time> · updated <time datetime="2026-10-23">2026-10-23</time> ] // PyTorch Inductor · agent: Claude Opus 5.5 · Lean 4 // 8 MIN READ</p>
+  <!-- PANES:META:END -->
+        <p class="subtitle">After an early Dafny pilot on naive code, I wanted to see if AI agents paired with Lean 4 could actually beat a mature GPU compiler. On a dynamic-shape <code>torch.compile</code> workload, Claude Opus 5.5 agents pivoted away from a dead-end custom division routine, narrowed seven 64-bit size arguments to 32-bit, proved in Lean 4 exactly when the rewrite cannot overflow, and cut end-to-end runtime by <strong>26%</strong> on an NVIDIA L4.</p>
+
+        <div class="paper-links">
+          <a href="https://github.com/scasella/veritile-narrow-cat/tree/stage15-patch-timing" class="btn-pill">GitHub repo</a>
+          <a href="blog_certified_narrowing.html" class="btn-pill">Follow-up (25 kernels)</a>
+        </div>
+
+        <div class="tldr">
+          <span class="tldr-label">TL;DR</span>
+          <p>When PyTorch Inductor compiles a dynamic-shape GPU kernel, it passes tensor sizes as 64-bit integers to guard against overflow—pushing coordinate math onto slow software-emulated 64-bit division. For a fused dynamic concatenation kernel, simply narrowing its seven size arguments to <code>int32</code> cut instructions per element roughly in half (~260 down to ~135) and beat a custom multiply-and-shift division helper outright.</p>
+          <p>Because arbitrary narrowing can silently wrap, the agents proved in Lean 4 exactly when Inductor’s own symbolic shape guards guarantee bitwise-exact equivalence, and turned that theorem into a compile-time rule. On an NVIDIA L4, the narrowed kernel cut changing-shape sequence runtime by <strong>26%</strong> (<strong>1.349×</strong> paired speedup on PyTorch 2.14, <strong>1.388×</strong> as an opt-in nightly patch) with zero recompilation and bitwise-identical outputs.</p>
+        </div>
+
+        <div class="stat-row">
+          <div class="stat">
+            <span class="k">Less runtime</span>
+            <div class="v">26%</div>
+            <div class="s">1.349× paired median · PyTorch 2.14, L4</div>
+          </div>
+          <div class="stat">
+            <span class="k">Opt-in nightly patch</span>
+            <div class="v">1.388×</div>
+            <div class="s">592.4 ms → 426.8 ms · flag off vs. on</div>
+          </div>
+          <div class="stat">
+            <span class="k">Instructions / elem</span>
+            <div class="v">~260 → ~135</div>
+            <div class="s">7 size args narrowed · 0 64-bit div calls</div>
+          </div>
+          <div class="stat">
+            <span class="k">Recompilations</span>
+            <div class="v">0</div>
+            <div class="s">Bitwise identical to eager at every shape</div>
+          </div>
+        </div>
+
+        <h2 id="setup">Finding a real compiler bottleneck worth beating</h2>
+        <p>In an <a href="blog_proof_optimizer.html">earlier Dafny pilot</a>, I watched Claude Opus 5.5 speed up four deliberately naive routines while a formal verifier held every edit to a frozen spec. That proved the loop worked, but beating naive code is easy. Next, I wanted a real test: could agents plus Lean 4 find avoidable work inside code emitted by a mature production compiler—PyTorch Inductor—and prove removing it exact?</p>
+        <p>I started from <a href="https://lizn-zn.github.io/VeriTile/">VeriTile</a>, a Lean framework for Triton kernels built by Zenan Li and collaborators, working in a fork (<a href="https://github.com/scasella/veritile-narrow-cat">veritile-narrow-cat</a>) where I directed Claude Opus 5.5 agents from Claude Code. The first attempt fused elementwise addition and ReLU into a verified kernel: about 1.7× faster than running two separate kernels at large sizes, yet warmed-up <code>torch.compile</code> already matched it. That wasn’t beating the compiler.</p>
+        <p>The real opportunity came from <a href="https://github.com/pytorch/pytorch/issues/189940">PyTorch issue #189940</a>: nested concatenation along a dynamic last dimension, with bf16 additions inside:</p>
+<pre><code>def nested_cat_add(q1, k1, v1a, v1b, q2, k2, v2a, v2b):
+    v1 = v1a + v1b
+    v2 = v2a + v2b
+    return torch.cat(
+        [
+            torch.cat([q1, k1, v1], dim=-1),
+            torch.cat([q2, k2, v2], dim=-1),
+        ],
+        dim=-1,
+    )</code></pre>
+        <p>Inductor already fuses the entire graph into a single Triton kernel, so kernel launch count wasn’t the bottleneck. Yet across 14 dynamic shapes on an NVIDIA L4, compiled dynamic code ran <strong>1.52–2.38× slower</strong> than compiled static code (dynamic compilation did beat eager PyTorch on all 7 of 14 shapes where eager finished; the gap was dynamic vs. static). Something inside that single kernel was burning huge amounts of time.</p>
+
+        <h2 id="pivot">The dead-end first attempt—and why narrowing won</h2>
+        <p>Looking at the emitted Triton kernel made the culprit jump right out. Every thread maps a flat output index back to a 2-D row and column:</p>
+<pre><code>row = xindex // width
+column = xindex % width</code></pre>
+        <p>Because the tensor dimensions are dynamic, Inductor passes all seven size arguments as <code>int64</code>, dragging every division and remainder onto a slow software-emulated 64-bit path. Inductor does this intentionally: as PyTorch’s <a href="https://github.com/pytorch/pytorch/blob/v2.14.0/torch/_inductor/codegen/triton_utils.py">source</a> notes, a product of dynamic sizes can overflow 32 bits even when each individual size fits.</p>
+        <p>My first instinct was to build a verified multiply-and-shift integer division helper. Before pouring proof effort into it, I had the agents run a controlled three-way test by rewriting Inductor’s emitted kernel during code generation (keeping the original body as a guarded fallback):</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 01</span>Controlled test of three rewrites on the emitted kernel</div>
+          <table>
+            <thead>
+              <tr><th>Variant</th><th>Change</th><th class="num">Sequence speedup (round 1 / round 2)</th></tr>
+            </thead>
+            <tbody>
+              <tr class="highlight"><td>N</td><td>Narrow size arguments to <code>int32</code></td><td class="num">1.28× / 1.21×</td></tr>
+              <tr><td>F</td><td>Custom division helper (constants computed in-kernel)</td><td class="num">0.94× / 0.95×</td></tr>
+              <tr><td>NF</td><td>Both</td><td class="num">1.10× / 1.11×</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>What a useful surprise: the custom division helper had a completely valid proof, and it actually made the kernel <em>slower</em>! Simply narrowing the size arguments to <code>int32</code> won cleanly on its own.</p>
+        <p>Inspecting the compiled GPU instructions explained everything. The baseline emitted kernel executed roughly <strong>260 instructions per element</strong>, calling out to a slow 64-bit division path. Simply declaring the divisor as 32-bit let Triton’s own backend emit cheap native 32-bit division and hoist divisor-dependent work, dropping the kernel to about <strong>135 instructions per element</strong> with zero 64-bit division calls. Meanwhile, the custom division helper just added per-thread setup overhead. I immediately pivoted the formal verification effort to narrowing alone.</p>
+
+        <h2 id="proof">Proving narrowing exact in Lean 4</h2>
+        <p>To capture the full speedup without a runtime branch or dual kernel bodies, the final variant—<strong>N1</strong>—decides safety at compile time and declares all seven size arguments directly as <code>int32</code> in the Triton kernel signature. The kernel body stays completely untouched.</p>
+        <p>Of course, you can’t narrow size arguments blindly: sums or products of sizes can still wrap inside intermediate index expressions. Call the six segment widths <code>w<sub>1</sub>…w<sub>6</sub></code>, total width <code>W = w<sub>1</sub> + … + w<sub>6</sub></code>, row count <code>r</code>, and total elements <code>N = r · W</code>. When all dimensions are positive and <code>N ≤ 2<sup>31</sup> − 1</code>, a first corollary (<code>narrow_cat_args_fit</code>) shows that <code>W</code> and every segment width fit in signed 32 bits.</p>
+        <p>To rule out intermediate overflow too, the agents extracted the emitted Triton kernel’s actual index expressions into a typed Lean expression language modeling signed 32-bit and 64-bit arithmetic, type promotion, wraparound at every operation, and truncating division. The main theorem, <code>narrow_cat_equiv</code> (<a href="https://github.com/scasella/veritile-narrow-cat/blob/stage15-patch-timing/bench/optimizations/inductor_narrow/NarrowCat.lean">NarrowCat.lean</a>, checked with standard Lean axioms only), proves that on every lane of the launch grid, the 64-bit and 32-bit kernels agree on every memory read, the store mask, the store address, and the stored symbolic value. Tensor elements stay symbolic, so the proof guarantees identical data reaches identical operations regardless of bf16 rounding.</p>
+
+        <h3 id="rule">Turning the theorem into a compile-time rule</h3>
+        <p>Next, the agents wired the theorem’s hypotheses into a compile-time eligibility rule (<a href="https://github.com/scasella/veritile-narrow-cat/blob/stage15-patch-timing/bench/optimizations/inductor_narrow/RULE.md">RULE.md</a>). A kernel is narrowed only if its body matches the proved class exactly <em>and</em> Inductor’s own symbolic shape state establishes four facts:</p>
+        <ul>
+          <li>every segment width has a symbolic lower bound of at least 1;</li>
+          <li>the total width is symbolically equal to the sum of the six segment widths;</li>
+          <li>the element count equals a positive row count times the total width;</li>
+          <li><code>N ≤ 2<sup>31</sup> − 1</code> is guarded, with Dynamo re-checking that guard on every call.</li>
+        </ul>
+        <p>The rule never treats example input shapes as proof. Empty tensors fail the lower bounds; a three-segment variant is rejected; and in the boundary test at <code>N = 2<sup>31</sup></code>, Dynamo cleanly recompiled back to 64-bit indexing, the rule declined, and the output matched eager PyTorch bit for bit.</p>
+
+        <h2 id="results">Cutting runtime by 26% on an NVIDIA L4</h2>
+        <p>To be sure the gain held across both large and small shapes (after an early exploratory round showed noise on one small shape), I ran a preregistered paired benchmark on PyTorch 2.14 (one NVIDIA L4 on Modal): 24 paired triples of the emitted kernel (B0), guarded N, and compile-time N1 across all six run orders, warming each block for at least 2 seconds under sustained load before running the 14-shape sequence (20 calls per shape) plus 10 small shapes (50 calls each).</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 02</span>Preregistered confirmation on PyTorch 2.14 (one NVIDIA L4)</div>
+          <table>
+            <thead>
+              <tr><th>Comparison</th><th class="num">Median paired speedup</th><th class="num">95% CI</th></tr>
+            </thead>
+            <tbody>
+              <tr class="highlight"><td>N1 vs. emitted B0</td><td class="num">1.349×</td><td class="num">1.344–1.358</td></tr>
+              <tr><td>N1 vs. guarded N</td><td class="num">1.090×</td><td class="num">1.082–1.094</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>Median sequence runtime dropped from <strong>600.7 ms</strong> (B0) to <strong>482.8 ms</strong> (guarded N) to <strong>443.9 ms</strong> (N1)—a clean <strong>26% runtime reduction</strong> (1.349× paired median), passing non-regression on all 10 small shapes, with zero recompilations during timing and bitwise-identical outputs to eager at every shape.</p>
+        <p>One neat hardware detail showed up during telemetry: measuring under sustained load mattered because the L4 sits on its software power cap during continuous execution, throttling SM clocks to 52–57% of idle. Inside the continuous sequence, the wide 64-bit kernel slowed down by 1.39× relative to isolated runs versus 1.12× for N1—meaning eliminating those extra 64-bit division instructions paid off even more under realistic power-capped load.</p>
+
+        <h2 id="upstream">Porting into PyTorch—and what happened to the PR</h2>
+        <p>To test the rule inside PyTorch itself, the agents ported it onto a PyTorch 2.15 nightly (<code>2.15.0.dev20260926</code>, Triton 3.8.0) behind an opt-in config flag, <code>config.triton.narrow_proven_size_args</code>. Timed under the same paired design on the L4, flipping the flag on delivered an even sharper gain:</p>
+
+        <div class="table-wrap">
+          <div class="table-label"><span class="id">Table 03</span>Opt-in PyTorch nightly patch, flag off vs. on (one NVIDIA L4)</div>
+          <table>
+            <thead>
+              <tr><th>Measure</th><th class="num">Result</th></tr>
+            </thead>
+            <tbody>
+              <tr class="highlight"><td>Sequence speedup, flag on (median paired, 95% CI)</td><td class="num">1.388× (1.378–1.408)</td></tr>
+              <tr><td>Median sequence time (off / on)</td><td class="num">592.4 ms / 426.8 ms</td></tr>
+              <tr><td>Small shapes passing non-regression</td><td class="num">10 of 10 (lowest CI bound 1.289)</td></tr>
+              <tr><td>Eligibility check overhead per compile</td><td class="num">14.7 ms accepted · 95 µs rejected</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p>That works out to roughly <strong>28% less runtime</strong> on the nightly stack (measured separately from the 26% PyTorch 2.14 result), with negligible overhead when a kernel doesn’t match.</p>
+
+        <h3 id="pr-outcome">Upstream PR outcome</h3>
+        <p>I opened <a href="https://github.com/pytorch/pytorch/pull/198733">pytorch/pytorch#198733</a> on September 26, 2026. PyTorch’s automated Claude reviewer (invoked by TorchInductor maintainer Jason Ansel) judged the measured speedup plausible and worth pursuing, but rightly pointed out that matching one kernel by SHA-256 source hash wouldn’t be maintainable in-tree—recommending a generic bounds-based integer-width rule inside Inductor’s symbolic IR instead. On September 30, 2026, PyTorch lead core maintainer Alban Desmaison closed the PR unmerged, asking for feature discussion on <a href="https://github.com/pytorch/pytorch/issues/189940">issue #189940</a> first before preparing a PR.</p>
+
+        <h2 id="limits">Limits, caveats, and the general follow-up</h2>
+        <p>A few grounded boundaries to keep in view: everything here was timed on one NVIDIA L4 and one workload (static compilation is still about 12% faster at steady state, though at roughly 20 s more cold compile time—29 s vs. 9 s). As with any proof over an extracted IR, the Triton extractor, SymPy/Inductor’s symbolic facts, and the Triton-to-machine-code backend sit outside the Lean proof. Most importantly, matching one kernel class by hand doesn’t scale—which is exactly why the PR feedback pushed me straight into the <a href="blog_certified_narrowing.html">follow-up project</a>, where I replaced the single-kernel proof with one generic Lean 4 theorem and certificate checker that automatically certified <strong>25 PyTorch kernels</strong>.</p>
+        <p>All Lean proofs, frozen theorem checks, boundary tests, the PyTorch patch, and raw timing JSONs are public in <a href="https://github.com/scasella/veritile-narrow-cat/tree/stage15-patch-timing">scasella/veritile-narrow-cat</a> (at tag <code>stage15-patch-timing</code>).</p>
+
+        <h2 id="reproducibility">Reproducibility</h2>
+        <table class="repro">
+          <tbody>
+            <tr><th scope="row">Model</th><td>Claude Opus 5.5 agents, directed from Claude Code.</td></tr>
+            <tr><th scope="row">Stack</th><td>Lean 4 (fork of VeriTile) on an M4 Pro MacBook Pro; GPU timing on one NVIDIA L4 (Modal) with PyTorch 2.14.0+cu130, nightly <code>2.15.0.dev20260926</code>, and Triton 3.8.0.</td></tr>
+            <tr><th scope="row">Workload</th><td>Nested bf16 concatenation with additions: 14 dynamic shapes (20 calls each) plus 10 small shapes (50 calls each), 24 paired runs across balanced orders.</td></tr>
+            <tr><th scope="row">Results</th><td><a href="https://github.com/scasella/veritile-narrow-cat/blob/stage15-patch-timing/bench/optimizations/inductor_narrow/REPORT.md">Full report</a>, <a href="https://github.com/scasella/veritile-narrow-cat/blob/stage15-patch-timing/bench/tritonbench_g/add_example/launch_evidence/narrow_confirm.json">confirmation JSON</a>, and <a href="https://github.com/scasella/veritile-narrow-cat/blob/stage15-patch-timing/bench/tritonbench_g/add_example/launch_evidence/patch_perf.json">nightly patch JSON</a>.</td></tr>
+            <tr><th scope="row">Code</th><td><a href="https://github.com/scasella/veritile-narrow-cat/tree/stage15-patch-timing">scasella/veritile-narrow-cat</a> (<code>stage15-patch-timing</code>); opt-in PR <a href="https://github.com/pytorch/pytorch/pull/198733">#198733</a> closed unmerged on 2026-09-30.</td></tr>
+          </tbody>
+        </table>
+
+
+            <!-- PANES:NEXT:START -->
+    <nav class="post-next" aria-label="More research">
+      <a href="blog_cpython_ft.html"><span>next →</span><span>Finding 25 bugs in free-threaded CPython with agents and formal specs</span></a>
+      <a class="post-next__all" href="research.html">← all research</a>
+    </nav>
+  <!-- PANES:NEXT:END -->
+  </article>
+  </main>
+  <!-- PANES:FOOT:START -->
+    <footer class="pn-foot">
+      <p>Personal projects. Not affiliated with or endorsed by my employer. No employer data, infrastructure, or confidential information used.</p>
+    </footer>
+    </div>
+  </div>
+  <!-- PANES:FOOT:END -->
+</body>
+</html>
